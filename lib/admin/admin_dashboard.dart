@@ -23,6 +23,46 @@ enum AdminMenu {
   tarifas,
 }
 
+const List<AppRole> rolesAsignablesPorAdmin = <AppRole>[
+  AppRole.cliente,
+  AppRole.chofer,
+  AppRole.control,
+];
+
+AppRole? valorInicialRolParaCambio(AppRole currentRole) =>
+    rolesAsignablesPorAdmin.contains(currentRole) ? currentRole : null;
+
+String roleLabel(AppRole role) => switch (role) {
+  AppRole.cliente => 'Cliente',
+  AppRole.chofer => 'Chofer',
+  AppRole.control => 'Control',
+  AppRole.admin => 'Administrador',
+};
+
+class CambiarRolDropdown extends StatelessWidget {
+  const CambiarRolDropdown({
+    super.key,
+    required this.currentRole,
+    required this.onChanged,
+  });
+
+  final AppRole currentRole;
+  final ValueChanged<AppRole?> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return DropdownButton<AppRole>(
+      value: valorInicialRolParaCambio(currentRole),
+      hint: const Text('Seleccionar rol'),
+      items: [
+        for (final role in rolesAsignablesPorAdmin)
+          DropdownMenuItem(value: role, child: Text(roleLabel(role))),
+      ],
+      onChanged: onChanged,
+    );
+  }
+}
+
 /// Panel administrativo unificado con menú lateral (NavigationDrawer).
 class AdminDashboard extends StatefulWidget {
   const AdminDashboard({super.key});
@@ -148,20 +188,6 @@ class _AdminDashboardState extends State<AdminDashboard> {
   // Helpers de rol
   // -------------------------------------------------------------------------
 
-  static const _roleOptions = [
-    AppRole.cliente,
-    AppRole.chofer,
-    AppRole.control,
-    AppRole.admin,
-  ];
-
-  String _roleLabel(AppRole r) => switch (r) {
-    AppRole.cliente => 'Cliente',
-    AppRole.chofer => 'Chofer',
-    AppRole.control => 'Control',
-    AppRole.admin => 'Administrador',
-  };
-
   Color _roleColor(AppRole r) => switch (r) {
     AppRole.admin => Colors.red,
     AppRole.control => Colors.orange,
@@ -185,17 +211,11 @@ class _AdminDashboardState extends State<AdminDashboard> {
           children: [
             Text('Usuario: ${u['full_name'] ?? u['email']}'),
             const SizedBox(height: 8),
-            Text('Rol actual: ${_roleLabel(currentRole)}'),
+            Text('Rol actual: ${roleLabel(currentRole)}'),
             const SizedBox(height: 16),
             const Text('Nuevo rol:'),
-            DropdownButton<AppRole>(
-              value: currentRole,
-              items: _roleOptions
-                  .map(
-                    (r) =>
-                        DropdownMenuItem(value: r, child: Text(_roleLabel(r))),
-                  )
-                  .toList(),
+            CambiarRolDropdown(
+              currentRole: currentRole,
               onChanged: (r) => Navigator.pop(ctx, r),
             ),
           ],
@@ -215,7 +235,7 @@ class _AdminDashboardState extends State<AdminDashboard> {
       await _service.setUserRole(u['id'], newRole);
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Rol cambiado a ${_roleLabel(newRole)}')),
+        SnackBar(content: Text('Rol cambiado a ${roleLabel(newRole)}')),
       );
       _loadUsers();
     } catch (e) {
@@ -1097,7 +1117,7 @@ class _AdminDashboardState extends State<AdminDashboard> {
                             : u['email'] as String,
                       ),
                       subtitle: Text(
-                        '${u['email']}  •  ${_roleLabel(role)}',
+                        '${u['email']}  •  ${roleLabel(role)}',
                         style: TextStyle(
                           color: _roleColor(role),
                           fontWeight: FontWeight.w500,
