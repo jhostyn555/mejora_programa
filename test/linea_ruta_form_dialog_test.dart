@@ -1,8 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:trufi/admin/linea_dropdown_item.dart';
 import 'package:trufi/admin/linea_ruta_form_dialog.dart';
 import 'package:trufi/admin/parada.dart';
+import 'package:trufi/admin/ruta_historial.dart';
 import 'package:trufi/admin/ruta_preview.dart';
 
 void main() {
@@ -24,28 +27,35 @@ void main() {
     required String title,
     bool crearRuta = false,
     bool rutaAlterna = false,
+    bool editarRuta = false,
+    String? nombreRuta,
     List<LineaDropdownItem> lineasParaAlterna = const [],
     String nombre = '',
     String origenNombre = '',
     String destinoNombre = '',
     List<ParadaInput> paradasIniciales = const [],
+    Completer<Map<String, dynamic>?>? resultadoEscucha,
   }) async {
+    final resultado = resultadoEscucha ?? Completer<Map<String, dynamic>?>();
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
           body: TextButton(
-            onPressed: () {
-              LineaRutaFormDialog.show(
+            onPressed: () async {
+              final datos = await LineaRutaFormDialog.show(
                 context: tester.element(find.byType(TextButton)),
                 title: title,
                 crearRuta: crearRuta,
                 rutaAlterna: rutaAlterna,
+                editarRuta: editarRuta,
+                nombreRuta: nombreRuta,
                 lineasParaAlterna: lineasParaAlterna,
                 nombre: nombre,
                 origenNombre: origenNombre,
                 destinoNombre: destinoNombre,
                 paradasIniciales: paradasIniciales,
               );
+              if (!resultado.isCompleted) resultado.complete(datos);
             },
             child: const Text('Abrir'),
           ),
@@ -164,5 +174,68 @@ void main() {
         findsOneWidget,
       );
     }
+  });
+
+  testWidgets('editar ruta devuelve el preview con el nombre indicado', (
+    tester,
+  ) async {
+    final nombreRuta = nombreRutaPrincipal('MiniBus 270');
+    final resultado = Completer<Map<String, dynamic>?>();
+    await abrirDialogo(
+      tester,
+      title: 'Editar ruta',
+      editarRuta: true,
+      nombreRuta: nombreRuta,
+      nombre: 'MiniBus 270',
+      origenNombre: 'Plaza Tarija',
+      destinoNombre: 'Avenida Pantaleón Dalence',
+      paradasIniciales: const [
+        ParadaInput(nombre: 'Parada A', latitud: -17.38, longitud: -66.16),
+      ],
+      resultadoEscucha: resultado,
+    );
+
+    await tester.tap(find.widgetWithText(FilledButton, 'Guardar'));
+    await tester.pumpAndSettle();
+    final datos = await resultado.future;
+
+    expect(datos, isNotNull);
+    final preview = datos!['ruta'] as RutaPreview;
+    expect(preview.nombreRuta, nombreRuta);
+    expect(preview.paradas.map((p) => p.nombre).toList(), ['Parada A']);
+  });
+
+  testWidgets('editar ruta acepta nombres de hasta 100 caracteres', (
+    tester,
+  ) async {
+    final nombre = 'L' * (maxNombreLineaConRuta + 1);
+    final resultado = Completer<Map<String, dynamic>?>();
+    await abrirDialogo(
+      tester,
+      title: 'Editar ruta',
+      editarRuta: true,
+      nombreRuta: nombreRutaPrincipal(nombre),
+      nombre: nombre,
+      origenNombre: 'Plaza Tarija',
+      destinoNombre: 'Avenida Pantaleón Dalence',
+      paradasIniciales: const [
+        ParadaInput(nombre: 'Parada A', latitud: -17.38, longitud: -66.16),
+      ],
+      resultadoEscucha: resultado,
+    );
+
+    await tester.tap(find.widgetWithText(FilledButton, 'Guardar'));
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.pump(const Duration(milliseconds: 100));
+
+    expect(resultado.isCompleted, isTrue);
+    final datos = resultado.isCompleted ? await resultado.future : null;
+    expect(datos, isNotNull);
+    expect(
+      find.text(
+        'El nombre de la línea no puede superar $maxNombreLineaConRuta caracteres',
+      ),
+      findsNothing,
+    );
   });
 }

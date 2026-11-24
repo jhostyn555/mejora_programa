@@ -8,12 +8,14 @@ import 'linea_ruta_form_dialog.dart';
 import 'lineas_actions.dart';
 import 'parada.dart';
 import 'punto_control.dart';
+import 'ruta_historial_screen.dart';
 import 'ruta_preview.dart';
 
 /// Opciones del menú lateral del panel administrativo.
 enum AdminMenu {
   dashboard,
   lineas,
+  rutasAlternas,
   usuarios,
   historiales,
   reportes,
@@ -222,6 +224,13 @@ class _AdminDashboardState extends State<AdminDashboard> {
         context,
       ).showSnackBar(SnackBar(content: Text('No se pudo cambiar el rol: $e')));
     }
+  }
+
+  void _volverPanelUsuario(BuildContext drawerContext) {
+    final scaffold = Scaffold.of(drawerContext);
+    if (scaffold.isDrawerOpen) scaffold.closeDrawer();
+    if (!mounted) return;
+    Navigator.of(context).pop();
   }
 
   Future<void> _cerrarSesion() async {
@@ -1767,6 +1776,7 @@ class _AdminDashboardState extends State<AdminDashboard> {
     final pantallas = {
       AdminMenu.dashboard: _dashboardScreen(context),
       AdminMenu.lineas: _lineasScreen(),
+      AdminMenu.rutasAlternas: RutaHistorialScreen(),
       AdminMenu.usuarios: _usuariosScreen(),
       AdminMenu.historiales: _historialesScreen(),
       AdminMenu.reportes: _reportesScreen(),
@@ -1834,6 +1844,12 @@ class _AdminDashboardState extends State<AdminDashboard> {
             'Línea',
           ),
           _menuItem(
+            AdminMenu.rutasAlternas,
+            Icons.directions_outlined,
+            Icons.directions,
+            'Historial de rutas',
+          ),
+          _menuItem(
             AdminMenu.usuarios,
             Icons.people_outlined,
             Icons.people,
@@ -1864,6 +1880,16 @@ class _AdminDashboardState extends State<AdminDashboard> {
             'Tarifas',
           ),
           const Divider(thickness: 1),
+          Builder(
+            builder: (drawerContext) => Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+              child: ListTile(
+                leading: const Icon(Icons.arrow_back),
+                title: const Text('Volver a panel usuario'),
+                onTap: () => _volverPanelUsuario(drawerContext),
+              ),
+            ),
+          ),
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
             child: ListTile(

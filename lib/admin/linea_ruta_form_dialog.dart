@@ -73,6 +73,8 @@ class LineaRutaFormDialog extends StatefulWidget {
   final List<ParadaInput> paradasIniciales;
   final bool crearRuta;
   final bool rutaAlterna;
+  final bool editarRuta;
+  final String? nombreRuta;
   final List<LineaDropdownItem> lineasParaAlterna;
 
   const LineaRutaFormDialog({
@@ -90,6 +92,8 @@ class LineaRutaFormDialog extends StatefulWidget {
     this.paradasIniciales = const [],
     this.crearRuta = false,
     this.rutaAlterna = false,
+    this.editarRuta = false,
+    this.nombreRuta,
     this.lineasParaAlterna = const [],
   });
 
@@ -108,6 +112,8 @@ class LineaRutaFormDialog extends StatefulWidget {
     List<ParadaInput> paradasIniciales = const [],
     bool crearRuta = false,
     bool rutaAlterna = false,
+    bool editarRuta = false,
+    String? nombreRuta,
     List<LineaDropdownItem> lineasParaAlterna = const [],
   }) {
     return showDialog<Map<String, dynamic>>(
@@ -126,6 +132,8 @@ class LineaRutaFormDialog extends StatefulWidget {
         paradasIniciales: paradasIniciales,
         crearRuta: crearRuta,
         rutaAlterna: rutaAlterna,
+        editarRuta: editarRuta,
+        nombreRuta: nombreRuta,
         lineasParaAlterna: lineasParaAlterna,
       ),
     );
@@ -286,7 +294,7 @@ class _LineaRutaFormDialogState extends State<LineaRutaFormDialog> {
       );
       return null;
     }
-    final maxNombre = widget.rutaAlterna
+    final maxNombre = widget.rutaAlterna || widget.editarRuta
         ? maxNombreRutaAlterna
         : maxNombreLineaConRuta;
     if (nombreCtrl.text.trim().length > maxNombre) {
@@ -420,18 +428,22 @@ class _LineaRutaFormDialogState extends State<LineaRutaFormDialog> {
       latitudDestino: data['latitud_destino'] as double?,
       longitudDestino: data['longitud_destino'] as double?,
       paradas: data['paradas'] as List<ParadaInput>,
-      nombreRuta: widget.rutaAlterna ? data['nombre'] as String : null,
-      puntosControl: widget.rutaAlterna
+      nombreRuta:
+          widget.nombreRuta ??
+          (widget.rutaAlterna ? data['nombre'] as String : null),
+      puntosControl: widget.rutaAlterna || widget.editarRuta
           ? data['puntos_control'] as List<PuntoControlInput>
           : const [],
-      descripcion: widget.rutaAlterna ? data['descripcion'] as String : null,
+      descripcion: widget.rutaAlterna || widget.editarRuta
+          ? data['descripcion'] as String
+          : null,
     );
     final errorRuta = validarRutaPreview(
       nombreLinea: preview.nombreLinea,
       origenNombre: preview.origenNombre,
       destinoNombre: preview.destinoNombre,
       paradas: preview.paradas,
-      maxNombreLinea: widget.rutaAlterna
+      maxNombreLinea: widget.rutaAlterna || widget.editarRuta
           ? maxNombreRutaAlterna
           : maxNombreLineaConRuta,
     );
@@ -632,6 +644,7 @@ class _LineaRutaFormDialogState extends State<LineaRutaFormDialog> {
                         TextField(
                           controller: nombreCtrl,
                           autofocus: true,
+                          readOnly: widget.editarRuta,
                           decoration: const InputDecoration(
                             labelText: 'Nombre de la línea',
                             border: OutlineInputBorder(),
@@ -813,14 +826,16 @@ class _LineaRutaFormDialogState extends State<LineaRutaFormDialog> {
                     onPressed: () async {
                       final data = datosValidados();
                       if (data == null) return;
-                      if (widget.crearRuta) {
+                      if (widget.crearRuta || widget.editarRuta) {
                         final preview = previewValidada(data);
                         if (preview == null) return;
-                        final confirmado = await showRutaPreviewDialog(
-                          context: context,
-                          preview: preview,
-                        );
-                        if (!context.mounted || confirmado != true) return;
+                        if (widget.crearRuta) {
+                          final confirmado = await showRutaPreviewDialog(
+                            context: context,
+                            preview: preview,
+                          );
+                          if (!context.mounted || confirmado != true) return;
+                        }
                         data['ruta'] = preview;
                       }
                       Navigator.pop(context, data);

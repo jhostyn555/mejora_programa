@@ -5,6 +5,7 @@ import 'linea_dropdown_item.dart';
 import 'parada.dart';
 import 'punto_control.dart';
 import 'ruta_alterna_store.dart';
+import 'ruta_historial.dart';
 import 'ruta_preview.dart';
 
 Future<T> ejecutarConReversion<T>({
@@ -1023,6 +1024,91 @@ class AdminService {
         'activo': true,
       },
       puntos: ruta.toRows(idLinea: idLinea),
+    );
+  }
+
+  Future<List<LineaConRutasHistorial>> getLineasConRutasAlternas({
+    RutaAlternaStore? store,
+  }) async {
+    final origen = store ?? SupabaseRutaAlternaStore(_client);
+    final lineas = await origen.fetchLineasConUbicacion();
+    final rutas = await origen.fetchRutas();
+    return agruparLineasConRutasAlternas(lineas: lineas, rutas: rutas);
+  }
+
+  Future<List<Map<String, dynamic>>> getPuntosRuta(
+    int idRuta, {
+    RutaAlternaStore? store,
+  }) {
+    final origen = store ?? SupabaseRutaAlternaStore(_client);
+    return origen.fetchPuntosRuta(idRuta);
+  }
+
+  Future<List<RutaHistorial>> getRutasDeLinea({
+    required int idLinea,
+    RutaAlternaStore? store,
+  }) async {
+    final origen = store ?? SupabaseRutaAlternaStore(_client);
+    final filasLinea = await origen.fetchLineasConUbicacion();
+    final filaLinea = filasLinea.firstWhere(
+      (l) => (l['id_linea'] as num?)?.toInt() == idLinea,
+      orElse: () => throw ArgumentError('No existe la línea $idLinea'),
+    );
+    final nombreLinea = (filaLinea['nombre_linea'] as String?) ?? '';
+    final filasRuta = await origen.fetchRutas();
+    final rutas = filasRuta
+        .where((r) => (r['id_linea'] as num?)?.toInt() == idLinea)
+        .map((r) => RutaHistorial.fromRow(r, nombreLinea: nombreLinea))
+        .toList()
+      ..sort((a, b) => a.tipo.index.compareTo(b.tipo.index));
+    return rutas;
+  }
+
+  Future<void> updateRutaConPuntos({
+    required int idRuta,
+    required RutaHistorial ruta,
+    required RutaPreview rutaPreview,
+    RutaAlternaStore? store,
+  }) async {
+    if (idRuta <= 0) {
+      throw ArgumentError('Debe seleccionar una ruta existente');
+    }
+    final error = validarRutaPreview(
+      nombreLinea: rutaPreview.nombreLinea,
+      origenNombre: rutaPreview.origenNombre,
+      destinoNombre: rutaPreview.destinoNombre,
+      paradas: rutaPreview.paradas,
+      maxNombreLinea: maxNombreRutaAlterna,
+    );
+    if (error != null) throw ArgumentError(error);
+
+    final nombreRuta = rutaPreview.nombreRuta.trim();
+    if (nombreRuta.isEmpty || nombreRuta.length > maxNombreRutaAlterna) {
+      throw ArgumentError(
+        'El nombre de la ruta no puede superar $maxNombreRutaAlterna caracteres',
+      );
+    }
+    final nombreEsperado = switch (ruta.tipo) {
+      TipoRutaAdmin.principal => nombreRutaPrincipal(rutaPreview.nombreLinea),
+      TipoRutaAdmin.alterna => rutaPreview.nombreLinea,
+      TipoRutaAdmin.otra => nombreRuta,
+    };
+    if (nombreRuta != nombreEsperado) {
+      throw ArgumentError(
+        'El nombre de la ruta ${ruta.tipo.etiqueta} debe ser "$nombreEsperado"',
+      );
+    }
+
+    final origen = store ?? SupabaseRutaAlternaStore(_client);
+    await origen.updateRutaConPuntos(
+      idRuta: idRuta,
+      ruta: {
+        'id_linea': ruta.idLinea,
+        'nombre_ruta': nombreRuta,
+        'descripcion_trazado': rutaPreview.descripcionTrazado,
+        'activo': ruta.activo,
+      },
+      puntos: rutaPreview.toRows(idLinea: ruta.idLinea),
     );
   }
 

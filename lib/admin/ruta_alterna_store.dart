@@ -3,7 +3,17 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 abstract interface class RutaAlternaStore {
   Future<List<Map<String, dynamic>>> fetchLineasConUbicacion();
 
+  Future<List<Map<String, dynamic>>> fetchRutas();
+
+  Future<List<Map<String, dynamic>>> fetchPuntosRuta(int idRuta);
+
   Future<int> createRutaConPuntos({
+    required Map<String, dynamic> ruta,
+    required List<Map<String, dynamic>> puntos,
+  });
+
+  Future<void> updateRutaConPuntos({
+    required int idRuta,
     required Map<String, dynamic> ruta,
     required List<Map<String, dynamic>> puntos,
   });
@@ -29,6 +39,34 @@ class SupabaseRutaAlternaStore implements RutaAlternaStore {
   }
 
   @override
+  Future<List<Map<String, dynamic>>> fetchRutas() async {
+    final res = await _client
+        .from('ruta')
+        .select('id_ruta, id_linea, nombre_ruta, descripcion_trazado, activo')
+        .order('id_linea')
+        .order('id_ruta');
+    return (res as List)
+        .map((e) => Map<String, dynamic>.from(e as Map))
+        .toList();
+  }
+
+  @override
+  Future<List<Map<String, dynamic>>> fetchPuntosRuta(int idRuta) async {
+    final res = await _client
+        .from('ruta_linea')
+        .select(
+          'id_ruta_linea, id_ruta, id_linea, sentido, orden, punto_tipo, '
+          'nombre, latitud, longitud',
+        )
+        .eq('id_ruta', idRuta)
+        .order('sentido')
+        .order('orden');
+    return (res as List)
+        .map((e) => Map<String, dynamic>.from(e as Map))
+        .toList();
+  }
+
+  @override
   Future<int> createRutaConPuntos({
     required Map<String, dynamic> ruta,
     required List<Map<String, dynamic>> puntos,
@@ -45,5 +83,21 @@ class SupabaseRutaAlternaStore implements RutaAlternaStore {
       );
     }
     return parsed;
+  }
+
+  @override
+  Future<void> updateRutaConPuntos({
+    required int idRuta,
+    required Map<String, dynamic> ruta,
+    required List<Map<String, dynamic>> puntos,
+  }) async {
+    await _client.rpc(
+      'update_ruta_con_puntos',
+      params: {
+        'p_id_ruta': idRuta,
+        'p_ruta': ruta,
+        'p_puntos': puntos,
+      },
+    );
   }
 }

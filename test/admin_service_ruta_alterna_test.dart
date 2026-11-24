@@ -2,17 +2,31 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:trufi/admin/admin_service.dart';
 import 'package:trufi/admin/parada.dart';
 import 'package:trufi/admin/ruta_alterna_store.dart';
+import 'package:trufi/admin/ruta_historial.dart';
 import 'package:trufi/admin/ruta_preview.dart';
 
 class FakeRutaAlternaStore implements RutaAlternaStore {
   List<Map<String, dynamic>> lineas = [];
+  List<Map<String, dynamic>> rutas = [];
+  List<Map<String, dynamic>> puntosRuta = [];
   int idRutaCreada = 77;
   Map<String, dynamic>? rutaRecibida;
   List<Map<String, dynamic>> puntosRecibidos = [];
   Object? errorAlCrear;
+  int? idRutaActualizado;
+  Map<String, dynamic>? rutaRecibidaAlActualizar;
+  List<Map<String, dynamic>> puntosRecibidosAlActualizar = [];
+  Object? errorAlActualizar;
 
   @override
   Future<List<Map<String, dynamic>>> fetchLineasConUbicacion() async => lineas;
+
+  @override
+  Future<List<Map<String, dynamic>>> fetchRutas() async => rutas;
+
+  @override
+  Future<List<Map<String, dynamic>>> fetchPuntosRuta(int idRuta) async =>
+      puntosRuta.where((p) => p['id_ruta'] == idRuta).toList();
 
   @override
   Future<int> createRutaConPuntos({
@@ -24,6 +38,19 @@ class FakeRutaAlternaStore implements RutaAlternaStore {
     rutaRecibida = ruta;
     puntosRecibidos = puntos;
     return idRutaCreada;
+  }
+
+  @override
+  Future<void> updateRutaConPuntos({
+    required int idRuta,
+    required Map<String, dynamic> ruta,
+    required List<Map<String, dynamic>> puntos,
+  }) async {
+    final error = errorAlActualizar;
+    if (error != null) throw error;
+    idRutaActualizado = idRuta;
+    rutaRecibidaAlActualizar = ruta;
+    puntosRecibidosAlActualizar = puntos;
   }
 }
 
@@ -143,6 +170,157 @@ void main() {
         throwsA(isA<ArgumentError>()),
       );
       expect(store.rutaRecibida, isNull);
+    });
+  });
+
+  group('AdminService historial de rutas', () {
+    FakeRutaAlternaStore storeConRutas() => FakeRutaAlternaStore()
+      ..lineas = [
+        {
+          'id_linea': 117,
+          'nombre_linea': 'MiniBus 270',
+          'origen_nombre': 'Plaza Tarija',
+          'destino_nombre': 'Avenida Pantaleón Dalence',
+        },
+        {
+          'id_linea': 281,
+          'nombre_linea': 'MiniBus 281',
+          'origen_nombre': 'Plaza Tarija',
+          'destino_nombre': 'Avenida Pantaleón Dalence',
+        },
+      ]
+      ..rutas = [
+        {
+          'id_ruta': 12,
+          'id_linea': 117,
+          'nombre_ruta': 'Ruta Norte-Sur',
+          'descripcion_trazado': 'otra',
+          'activo': true,
+        },
+        {
+          'id_ruta': 10,
+          'id_linea': 117,
+          'nombre_ruta': 'MiniBus 270',
+          'descripcion_trazado': 'alterna',
+          'activo': true,
+        },
+        {
+          'id_ruta': 11,
+          'id_linea': 117,
+          'nombre_ruta': 'MiniBus 270 - Ruta ida/vuelta',
+          'descripcion_trazado': 'principal',
+          'activo': true,
+        },
+        {
+          'id_ruta': 20,
+          'id_linea': 281,
+          'nombre_ruta': 'MiniBus 281 - Ruta ida/vuelta',
+          'descripcion_trazado': 'principal',
+          'activo': true,
+        },
+      ];
+
+    test('solo devuelve líneas con al menos una ruta alterna', () async {
+      final lineas = await AdminService.instance.getLineasConRutasAlternas(
+        store: storeConRutas(),
+      );
+
+      expect(lineas, hasLength(1));
+      expect(lineas.single.idLinea, 117);
+      expect(lineas.single.alternas, hasLength(1));
+    });
+
+    test('getRutasDeLinea ordena principal, alternas y otras', () async {
+      final rutas = await AdminService.instance.getRutasDeLinea(
+        idLinea: 117,
+        store: storeConRutas(),
+      );
+
+      expect(
+        rutas.map((r) => r.tipo).toList(),
+        [
+          TipoRutaAdmin.principal,
+          TipoRutaAdmin.alterna,
+          TipoRutaAdmin.otra,
+        ],
+      );
+    });
+  });
+
+  group('AdminService.updateRutaConPuntos', () {
+    test('envía id_ruta y conserva la convención de nombre alterna', () async {
+      final store = FakeRutaAlternaStore();
+      final ruta = RutaHistorial(
+        idRuta: 55,
+        idLinea: 117,
+        nombreRuta: 'MiniBus 270',
+        tipo: TipoRutaAdmin.alterna,
+      );
+
+      await AdminService.instance.updateRutaConPuntos(
+        idRuta: 55,
+        ruta: ruta,
+        rutaPreview: preview(),
+        store: store,
+      );
+
+      expect(store.idRutaActualizado, 55);
+      expect(store.rutaRecibidaAlActualizar, {
+        'id_linea': 117,
+        'nombre_ruta': 'MiniBus 270',
+        'descripcion_trazado': startsWith('Desvío por bloqueo | Ida:'),
+        'activo': true,
+      });
+      expect(store.puntosRecibidosAlActualizar, hasLength(6));
+      expect(
+        store.puntosRecibidosAlActualizar.every(
+          (p) => p['id_linea'] == 117 && !p.containsKey('id_ruta'),
+        ),
+        isTrue,
+      );
+    });
+
+    test('usa el nombre con sufijo para la ruta principal', () async {
+      final store = FakeRutaAlternaStore();
+      final nombrePrincipal = nombreRutaPrincipal('MiniBus 270');
+      final ruta = RutaHistorial(
+        idRuta: 56,
+        idLinea: 117,
+        nombreRuta: nombrePrincipal,
+        tipo: TipoRutaAdmin.principal,
+      );
+
+      await AdminService.instance.updateRutaConPuntos(
+        idRuta: 56,
+        ruta: ruta,
+        rutaPreview: preview(nombreRuta: nombrePrincipal),
+        store: store,
+      );
+
+      expect(store.rutaRecibidaAlActualizar?['nombre_ruta'], nombrePrincipal);
+    });
+
+    test('rechaza cambiar una alterna a nombre de principal', () async {
+      final store = FakeRutaAlternaStore();
+      final ruta = RutaHistorial(
+        idRuta: 55,
+        idLinea: 117,
+        nombreRuta: 'MiniBus 270',
+        tipo: TipoRutaAdmin.alterna,
+      );
+
+      await expectLater(
+        AdminService.instance.updateRutaConPuntos(
+          idRuta: 55,
+          ruta: ruta,
+          rutaPreview: preview(
+            nombreRuta: nombreRutaPrincipal('MiniBus 270'),
+          ),
+          store: store,
+        ),
+        throwsA(isA<ArgumentError>()),
+      );
+      expect(store.idRutaActualizado, isNull);
     });
   });
 }

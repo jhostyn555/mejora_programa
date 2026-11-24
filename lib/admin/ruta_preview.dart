@@ -54,6 +54,7 @@ class RutaPreview {
   final List<RutaPunto> vuelta;
   final List<RutaPunto> puntosControl;
   final String descripcionTrazado;
+  final List<Map<String, dynamic>>? puntosCrudos;
 
   const RutaPreview({
     required this.nombreLinea,
@@ -69,9 +70,28 @@ class RutaPreview {
     required this.vuelta,
     this.puntosControl = const [],
     required this.descripcionTrazado,
+    this.puntosCrudos,
   });
 
   List<Map<String, dynamic>> toRows({int? idRuta, required int idLinea}) {
+    final crudos = puntosCrudos;
+    if (crudos != null && crudos.isNotEmpty) {
+      return crudos
+          .map(
+            (p) => {
+              'id_ruta': idRuta ?? p['id_ruta'],
+              'id_linea': idLinea,
+              'sentido': p['sentido'],
+              'orden': p['orden'],
+              'punto_tipo': p['punto_tipo'],
+              'nombre': p['nombre'],
+              'latitud': p['latitud'],
+              'longitud': p['longitud'],
+            },
+          )
+          .toList(growable: false);
+    }
+
     final rows = <Map<String, dynamic>>[];
     for (final entry in ida.asMap().entries) {
       rows.add(

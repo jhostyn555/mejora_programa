@@ -268,6 +268,47 @@ void main() {
         expect(rows[5]['orden'], 2);
       },
     );
+
+    test('toRows conserva los puntos crudos cuando el trazado no cambió', () {
+      final base = parametros();
+      final crudos = [
+        {
+          'id_ruta': 99,
+          'sentido': 'ida',
+          'orden': 7,
+          'punto_tipo': 'control',
+          'nombre': 'Control Original',
+          'latitud': -17.385,
+          'longitud': -66.19,
+        },
+      ];
+      final preview = RutaPreview(
+        nombreLinea: base.nombreLinea,
+        nombreRuta: base.nombreRuta,
+        origenNombre: base.origenNombre,
+        destinoNombre: base.destinoNombre,
+        paradas: base.paradas,
+        ida: base.ida,
+        vuelta: base.vuelta,
+        descripcionTrazado: base.descripcionTrazado,
+        puntosCrudos: crudos,
+      );
+
+      final rows = preview.toRows(idRuta: 12, idLinea: 34);
+
+      expect(rows, [
+        {
+          'id_ruta': 12,
+          'id_linea': 34,
+          'sentido': 'ida',
+          'orden': 7,
+          'punto_tipo': 'control',
+          'nombre': 'Control Original',
+          'latitud': -17.385,
+          'longitud': -66.19,
+        },
+      ]);
+    });
   });
 }
 
