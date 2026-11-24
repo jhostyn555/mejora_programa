@@ -158,9 +158,26 @@ La app usa **cuatro roles** y cada uno abre una vista distinta al pulsar **Mi cu
 **Cómo se asigna cada rol:**
 
 - **Cliente**: rol por defecto al registrarse. El trigger `on_auth_user_created_full` también crea las filas en `usuario`, `persona` y `cliente`.
-- **Chofer**: solicita el rol desde **Mi cuenta → "Solicitar cuenta de chofer"**. Un admin o control lo aprueba desde **Solicitudes**. Una vez aprobado, hay que crear manualmente la fila en `chofer` (con `id_persona` de la persona recién creada) y asignarle un vehículo desde `vehiculo.id_chofer`.
+- **Chofer**: el administrador asigna el rol desde Roles (o aprueba la solicitud). `fix_list_users_and_role_provisioning.sql` crea automáticamente el registro de chofer con licencia provisional. El conductor completa su licencia real y vehículo desde **Mi cuenta → Mi vehículo**.
 - **Control**: el admin lo crea desde **Panel administrativo → Roles**, buscando el correo del usuario y cambiando su rol a `control` con el dropdown. También hay que crear la fila en `control` (con `id_persona` e `id_linea`).
 - **Admin**: **no se asigna desde la app**. Sólo se crea manualmente con el SQL de arriba.
+
+### Panel de chofer
+
+Después de las migraciones anteriores, ejecutar en este orden:
+
+1. `supabase/fix_list_users_and_role_provisioning.sql` (si aún no está aplicada).
+2. `supabase/driver_panel_migration.sql` **una sola vez**. Ya aplicada en el proyecto `sistema_transporte` el 23/11/2026.
+
+El chofer ingresa desde el botón de iniciar sesión y abre su panel automáticamente; también puede acceder por **Mi cuenta**. La pestaña **Mi vehículo** permite registrar/editar licencia, placa, tipo (Trufi/Micro/Coaster), descripción, línea activa y capacidad para pasajeros (sin contar al conductor). Si ya tenía un vehículo asignado, se completa ese registro. Como el panel anterior, se administra el primer vehículo por `id_vehiculo`.
+
+Los botones **Sube pasajero / Baja pasajero** actualizan la ocupación en la base de forma atómica. Los asientos disponibles se calculan como capacidad menos ocupados. La capacidad no puede reducirse por debajo de la ocupación actual. El contador es manual y se conserva entre viajes; no representa reservas ni pagos confirmados.
+
+El QR se guarda en el bucket privado de Supabase Storage `driver-payment-qr`, bajo `<auth.uid()>/qr`. Solo el chofer propietario puede leerlo y reemplazarlo. Admite PNG/JPG/WebP de hasta 5 MB y se muestra con una URL temporal de una hora; **Actualizar panel** renueva el enlace. No requiere configurar Cloudinary. Subir el QR no verifica su contenido ni confirma pagos bancarios.
+
+La pestaña **Viajes y multas** conserva el panel previo. Su ubicación todavía usa coordenadas de demostración, no GPS.
+
+Validación: `flutter test`; `flutter analyze lib/driver lib/auth/role_home.dart lib/auth/person_button.dart test/driver_panel_test.dart`. `supabase/tests/driver_panel_test.sql` verifica registro, edición, límites de ocupación y permisos con una cuenta chofer existente, dentro de una transacción que termina en `ROLLBACK`. Los avisos generales del analizador anteriores a este cambio siguen pendientes.
 
 ### Conexión con las 14 tablas de transporte
 
