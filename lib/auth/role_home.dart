@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'auth_service.dart';
 import 'views.dart';
+import '../driver/driver_panel.dart';
 
 /// Panel de la cuenta: muestra la vista segun el rol confirmado en la base.
 class RoleHome extends StatefulWidget {
@@ -55,9 +56,30 @@ class _RoleHomeState extends State<RoleHome> {
           }
 
           final view = switch (profile.role) {
-            AppRole.cliente || AppRole.admin =>
-              ClienteView(profile: profile, onChanged: _reload),
-            AppRole.chofer => const ChoferView(),
+            AppRole.cliente ||
+            AppRole.admin => ClienteView(profile: profile, onChanged: _reload),
+            AppRole.chofer => const DefaultTabController(
+              length: 2,
+              child: Column(
+                children: [
+                  TabBar(
+                    tabs: [
+                      Tab(
+                        icon: Icon(Icons.dashboard_outlined),
+                        text: 'Mi vehículo',
+                      ),
+                      Tab(
+                        icon: Icon(Icons.route_outlined),
+                        text: 'Viajes y multas',
+                      ),
+                    ],
+                  ),
+                  Expanded(
+                    child: TabBarView(children: [DriverPanel(), ChoferView()]),
+                  ),
+                ],
+              ),
+            ),
             AppRole.control => const ControlView(),
           };
 

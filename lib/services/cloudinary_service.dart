@@ -49,7 +49,7 @@ class CloudinaryService {
 
   /// Sube un archivo de imagen a Cloudinary y devuelve la [secure_url].
   ///
-  *Lanza [StateError] si faltan las variables de entorno o si la subida falla.*
+  /// Lanza [StateError] si faltan las variables de entorno o si la subida falla.
   Future<String> uploadImage(File imageFile) async {
     _requireConfig();
 
@@ -129,7 +129,7 @@ class CloudinaryService {
   /// Abre el selector de imágenes de [image_picker] y devuelve el [File]
   /// elegido, o `null` si el usuario canceló.
   ///
-  *Source: [ImageSource.gallery] por defecto; usa [ImageSource.camera] para cámara.*
+  /// Source: [ImageSource.gallery] por defecto; usa [ImageSource.camera] para cámara.
   Future<File?> pickImage({ImageSource source = ImageSource.gallery}) async {
     final picker = ImagePicker();
     final picked = await picker.pickImage(source: source, imageQuality: 80);
