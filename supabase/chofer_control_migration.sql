@@ -148,7 +148,7 @@ $$;
 
 create or replace function public.my_persona_id()
 returns integer language sql stable security definer set search_path = public as $$
-  select p.id_persona from public.persona p where p.id_usuario = auth.uid()::text limit 1;
+  select p.id_persona from public.persona p where p.id_usuario = auth.uid() limit 1;
 $$;
 
 create or replace function public.my_chofer_id()

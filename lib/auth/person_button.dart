@@ -6,6 +6,29 @@ import 'login_screen.dart';
 import 'role_home.dart';
 import 'supabase_config.dart';
 
+Future<void> _loginAndOpenDriver(BuildContext context) async {
+  final signedIn = await showLoginDialog(context);
+  if (signedIn != true || !context.mounted) return;
+  try {
+    final profile = await AuthService().fetchProfile();
+    if (context.mounted && profile?.role == AppRole.chofer) {
+      await Navigator.of(
+        context,
+      ).push(MaterialPageRoute(builder: (_) => const RoleHome()));
+    }
+  } catch (_) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Sesión iniciada. Abre Mi cuenta para cargar tu panel.',
+          ),
+        ),
+      );
+    }
+  }
+}
+
 /// Boton de persona: sin sesion abre el formulario flotante de login;
 /// con sesion abre el panel de la cuenta.
 class PersonButton extends StatelessWidget {
@@ -23,11 +46,11 @@ class PersonButton extends StatelessWidget {
           icon: Icon(signedIn ? Icons.account_circle : Icons.person_outline),
           onPressed: () {
             if (signedIn) {
-              Navigator.of(context).push(
-                MaterialPageRoute(builder: (_) => const RoleHome()),
-              );
+              Navigator.of(
+                context,
+              ).push(MaterialPageRoute(builder: (_) => const RoleHome()));
             } else {
-              showLoginDialog(context);
+              _loginAndOpenDriver(context);
             }
           },
         );
@@ -74,28 +97,24 @@ class AuthDrawerFooter extends StatelessWidget {
               label: Text(signedIn ? 'Mi cuenta' : 'Iniciar sesión'),
               onPressed: () {
                 if (signedIn) {
-                  Navigator.of(context).push(
-                    MaterialPageRoute(builder: (_) => const RoleHome()),
-                  );
+                  Navigator.of(
+                    context,
+                  ).push(MaterialPageRoute(builder: (_) => const RoleHome()));
                 } else {
-                  showLoginDialog(context);
+                  _loginAndOpenDriver(context);
                 }
               },
             ),
             const SizedBox(height: 4),
             TextButton.icon(
-              icon: Icon(
-                signedIn ? Icons.logout : Icons.person_add_alt_1,
-              ),
+              icon: Icon(signedIn ? Icons.logout : Icons.person_add_alt_1),
               label: Text(signedIn ? 'Cerrar sesión' : 'Crear cuenta'),
               onPressed: signedIn
                   ? () async {
                       await auth.signOut();
                       if (context.mounted) {
                         ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                            content: Text('Sesión cerrada'),
-                          ),
+                          const SnackBar(content: Text('Sesión cerrada')),
                         );
                       }
                     }
