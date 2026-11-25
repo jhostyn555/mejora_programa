@@ -1,3 +1,5 @@
+import 'dart:async' show unawaited;
+
 import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting;
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -28,6 +30,9 @@ import 'auth/account_screen.dart';
 import 'auth/person_button.dart';
 import 'auth/supabase_config.dart';
 import 'l10n/app_localizations.dart';
+import 'live_map/live_map_engine_wrapper.dart';
+import 'live_map/live_map_screen.dart';
+import 'live_map/mapa_en_vivo_global.dart';
 
 // ============ CONFIGURATION ============
 // From input/domains.txt
@@ -254,6 +259,16 @@ final List<ITrufiMapEngine> _mapEngines = [
   ],
 ];
 
+late final MapaEnVivoGlobal _mapaEnVivo;
+
+List<ITrufiMapEngine> _mapEnginesEnVivo(MapaEnVivoGlobal mapaEnVivo) => [
+  for (final engine in _mapEngines)
+    if (engine.runtimeType.toString().contains('Offline'))
+      EnvoltorioMapaEnVivoOffline(delegado: engine, proveedorCapa: mapaEnVivo)
+    else
+      EnvoltorioMapaEnVivo(delegado: engine, proveedorCapa: mapaEnVivo),
+];
+
 // Fares — Cochabamba's provisional urban tariff (Cercado). The plain Spanish
 // strings stay as fallbacks for a trufi-core without the builders; the
 // builders make the cards and the tips follow the app language
@@ -321,6 +336,7 @@ Future<void> main() async {
     // El mensaje se lee vía `supabaseInitWarning` en auth_gate.dart.
   }
 
+  _mapaEnVivo = MapaEnVivoGlobal();
   runTrufiApp(
     AppConfiguration(
       appName: _appName,
@@ -379,7 +395,7 @@ Future<void> main() async {
       providers: [
         ChangeNotifierProvider(
           create: (_) => MapEngineManager(
-            engines: _mapEngines,
+            engines: _mapEnginesEnVivo(_mapaEnVivo),
             defaultCenter: _defaultCenter,
           ),
         ),
@@ -429,6 +445,7 @@ Future<void> main() async {
             );
           },
           onRouteTap: (context, routeCode) {
+            unawaited(_mapaEnVivo.establecerCodigoRuta(routeCode));
             TransportDetailScreen.show(context, routeCode: routeCode);
           },
           // "Lines along <street>", first row of a street's corners list in
@@ -463,7 +480,10 @@ Future<void> main() async {
         // the app opens it directly via App Links. Without this the QR
         // encoded the trufiapp:// scheme, which no camera can resolve
         // (trufi-core#953). Mirrors the home screen's shareBaseUrl.
-        TransportListTrufiScreen(shareBaseUrl: _baseUrl),
+        LiveMapTransportListTrufiScreen(
+          shareBaseUrl: _baseUrl,
+          mapaEnVivo: _mapaEnVivo,
+        ),
         // Lines passing within 100/300/500 m of the rider, read from the
         // bundled GTFS of the offline planner (trufi-core#1006). Same
         // reason as the handler above: no local planner on web, no screen.

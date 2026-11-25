@@ -1,15 +1,17 @@
 import 'package:flutter/material.dart';
 
 import '../admin/admin_dashboard.dart';
+import '../live_map/live_map_source.dart';
+import '../live_map/rastreo_chofer_service.dart';
 import '../services/transit_service.dart';
 import 'auth_service.dart';
 
 String _roleLabel(AppRole role) => switch (role) {
-      AppRole.cliente => 'Cliente',
-      AppRole.chofer => 'Chofer',
-      AppRole.control => 'Control de líneas',
-      AppRole.admin => 'Administrador',
-    };
+  AppRole.cliente => 'Cliente',
+  AppRole.chofer => 'Chofer',
+  AppRole.control => 'Control de líneas',
+  AppRole.admin => 'Administrador',
+};
 
 /// ---------------------------------------------------------------------------
 /// CLIENTE
@@ -21,7 +23,11 @@ class ClienteView extends StatefulWidget {
   final Profile profile;
   final VoidCallback onChanged;
 
-  const ClienteView({super.key, required this.profile, required this.onChanged});
+  const ClienteView({
+    super.key,
+    required this.profile,
+    required this.onChanged,
+  });
 
   @override
   State<ClienteView> createState() => _ClienteViewState();
@@ -29,12 +35,8 @@ class ClienteView extends StatefulWidget {
 
 class _ClienteViewState extends State<ClienteView> {
   final _transit = TransitService();
-  late Future<List<Map<String, dynamic>>> _avisos =
-      _transit.myAvisosAsCliente();
-
-  void _reload() => setState(() {
-        _avisos = _transit.myAvisosAsCliente();
-      });
+  late final Future<List<Map<String, dynamic>>> _avisos = _transit
+      .myAvisosAsCliente();
 
   @override
   Widget build(BuildContext context) {
@@ -54,15 +56,16 @@ class _ClienteViewState extends State<ClienteView> {
               children: [
                 Row(
                   children: [
-                    Icon(Icons.person_outline, color: theme.colorScheme.primary),
+                    Icon(
+                      Icons.person_outline,
+                      color: theme.colorScheme.primary,
+                    ),
                     const SizedBox(width: 8),
-                    Text('Mi cuenta',
-                        style: theme.textTheme.titleMedium),
+                    Text('Mi cuenta', style: theme.textTheme.titleMedium),
                   ],
                 ),
                 const SizedBox(height: 12),
-                Text('Hola$name',
-                    style: theme.textTheme.titleLarge),
+                Text('Hola$name', style: theme.textTheme.titleLarge),
                 const SizedBox(height: 4),
                 Text('Rol: ${_roleLabel(widget.profile.role)}'),
                 const SizedBox(height: 4),
@@ -70,7 +73,7 @@ class _ClienteViewState extends State<ClienteView> {
                   isAdmin
                       ? 'Tienes acceso al panel administrativo.'
                       : 'Esta es tu vista de cliente. Usa el mapa y el '
-                          'planificador de rutas desde la pantalla principal.',
+                            'planificador de rutas desde la pantalla principal.',
                   style: theme.textTheme.bodySmall,
                 ),
                 if (isAdmin) ...[
@@ -113,8 +116,10 @@ class _ClienteViewState extends State<ClienteView> {
               return const Padding(
                 padding: EdgeInsets.symmetric(vertical: 24),
                 child: Center(
-                  child: Text('No tienes avisos.',
-                      style: TextStyle(color: Colors.grey)),
+                  child: Text(
+                    'No tienes avisos.',
+                    style: TextStyle(color: Colors.grey),
+                  ),
                 ),
               );
             }
@@ -141,8 +146,10 @@ class _ClienteViewState extends State<ClienteView> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Text('¿Eres chofer o control?',
-                      style: theme.textTheme.titleSmall),
+                  Text(
+                    '¿Eres chofer o control?',
+                    style: theme.textTheme.titleSmall,
+                  ),
                   const SizedBox(height: 8),
                   OutlinedButton.icon(
                     icon: const Icon(Icons.directions_bus),
@@ -203,17 +210,29 @@ class ChoferView extends StatefulWidget {
 
 class _ChoferViewState extends State<ChoferView> {
   final _transit = TransitService();
+  final _rastreo = RastreoChoferService(
+    proveedor: ProveedorUbicacionTrufi(),
+    acciones: AccionesMapaEnVivo(),
+  );
   late Future<Map<String, dynamic>?> _vehicle = _transit.myVehicle();
   late Future<List<Map<String, dynamic>>> _history = _transit.myTripHistory();
   late Future<List<Map<String, dynamic>>> _fines = _transit.myFines();
   bool _locating = false;
   bool _tripBusy = false;
+  bool _rastreando = false;
+  bool _rastreoBusy = false;
+
+  @override
+  void dispose() {
+    _rastreo.detener();
+    super.dispose();
+  }
 
   void _reloadAll() => setState(() {
-        _vehicle = _transit.myVehicle();
-        _history = _transit.myTripHistory();
-        _fines = _transit.myFines();
-      });
+    _vehicle = _transit.myVehicle();
+    _history = _transit.myTripHistory();
+    _fines = _transit.myFines();
+  });
 
   Future<void> _updateLocation() async {
     setState(() => _locating = true);
@@ -225,17 +244,66 @@ class _ChoferViewState extends State<ChoferView> {
       const lng = -66.1626903;
       await _transit.updateMyLocation(lat, lng);
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Ubicación actualizada')),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('Ubicación actualizada')));
       _reloadAll();
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('No se pudo actualizar: $e')),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('No se pudo actualizar: $e')));
     } finally {
       if (mounted) setState(() => _locating = false);
+    }
+  }
+
+  Future<void> _toggleRastreo() async {
+    if (_rastreando) {
+      setState(() => _rastreoBusy = true);
+      try {
+        await _rastreo.detener();
+        if (!mounted) return;
+        setState(() => _rastreando = false);
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('Tracking detenido')));
+      } catch (e) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('No se pudo detener el tracking: $e')),
+        );
+      } finally {
+        if (mounted) setState(() => _rastreoBusy = false);
+      }
+      return;
+    }
+
+    setState(() => _rastreoBusy = true);
+    try {
+      final iniciado = await _rastreo.iniciar();
+      if (!mounted) return;
+      if (!iniciado) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'No se pudo iniciar: permiso de ubicación no concedido',
+            ),
+          ),
+        );
+        return;
+      }
+      setState(() => _rastreando = true);
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('Tracking iniciado')));
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('No se pudo iniciar el tracking: $e')),
+      );
+    } finally {
+      if (mounted) setState(() => _rastreoBusy = false);
     }
   }
 
@@ -253,6 +321,7 @@ class _ChoferViewState extends State<ChoferView> {
       }
       // Buscar la primera ruta de la línea.
       final rutas = await _transit.listRoutes(idLinea: lineaId);
+      if (!mounted) return;
       if (rutas.isEmpty) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('La línea no tiene rutas')),
@@ -261,28 +330,26 @@ class _ChoferViewState extends State<ChoferView> {
       }
       final rutaId = rutas.first['id_ruta'] as int;
       final history = await _history;
-      final activeTrip = history
-          .where((t) => t['fecha_fin'] == null)
-          .toList();
+      final activeTrip = history.where((t) => t['fecha_fin'] == null).toList();
       if (activeTrip.isEmpty) {
         await _transit.startTrip(vehiculoId: vehId, rutaId: rutaId);
         if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Viaje iniciado')),
-        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('Viaje iniciado')));
       } else {
         await _transit.endActiveTrip();
         if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Viaje finalizado')),
-        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('Viaje finalizado')));
       }
       _reloadAll();
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Error: $e')),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Error: $e')));
     } finally {
       if (mounted) setState(() => _tripBusy = false);
     }
@@ -323,11 +390,15 @@ class _ChoferViewState extends State<ChoferView> {
                     children: [
                       Row(
                         children: [
-                          Icon(Icons.directions_bus,
-                              color: theme.colorScheme.primary),
+                          Icon(
+                            Icons.directions_bus,
+                            color: theme.colorScheme.primary,
+                          ),
                           const SizedBox(width: 8),
-                          Text('Sin vehículo asignado',
-                              style: theme.textTheme.titleMedium),
+                          Text(
+                            'Sin vehículo asignado',
+                            style: theme.textTheme.titleMedium,
+                          ),
                         ],
                       ),
                       const SizedBox(height: 8),
@@ -354,11 +425,15 @@ class _ChoferViewState extends State<ChoferView> {
                   children: [
                     Row(
                       children: [
-                        Icon(Icons.directions_bus,
-                            color: theme.colorScheme.primary),
+                        Icon(
+                          Icons.directions_bus,
+                          color: theme.colorScheme.primary,
+                        ),
                         const SizedBox(width: 8),
-                        Text('Vehículo asignado',
-                            style: theme.textTheme.titleMedium),
+                        Text(
+                          'Vehículo asignado',
+                          style: theme.textTheme.titleMedium,
+                        ),
                         const Spacer(),
                         Chip(
                           label: Text(active ? 'Activo' : 'Inactivo'),
@@ -372,7 +447,10 @@ class _ChoferViewState extends State<ChoferView> {
                     _kv('Placa', placa),
                     if (linea != null) _kv('Línea', '#$linea'),
                     if (lat != null && lng != null)
-                      _kv('Ubicación', '${lat.toStringAsFixed(5)}, ${lng.toStringAsFixed(5)}'),
+                      _kv(
+                        'Ubicación',
+                        '${lat.toStringAsFixed(5)}, ${lng.toStringAsFixed(5)}',
+                      ),
                     const SizedBox(height: 12),
                     Row(
                       children: [
@@ -383,11 +461,36 @@ class _ChoferViewState extends State<ChoferView> {
                                     height: 16,
                                     width: 16,
                                     child: CircularProgressIndicator(
-                                        strokeWidth: 2),
+                                      strokeWidth: 2,
+                                    ),
                                   )
                                 : const Icon(Icons.my_location),
                             label: const Text('Actualizar ubicación'),
                             onPressed: _locating ? null : _updateLocation,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: FilledButton.tonalIcon(
+                            icon: _rastreoBusy
+                                ? const SizedBox(
+                                    height: 16,
+                                    width: 16,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                    ),
+                                  )
+                                : Icon(
+                                    _rastreando
+                                        ? Icons.stop_circle_outlined
+                                        : Icons.play_arrow,
+                                  ),
+                            label: Text(
+                              _rastreando
+                                  ? 'Detener tracking'
+                                  : 'Iniciar tracking',
+                            ),
+                            onPressed: _rastreoBusy ? null : _toggleRastreo,
                           ),
                         ),
                       ],
@@ -407,7 +510,9 @@ class _ChoferViewState extends State<ChoferView> {
                           icon: hasActive
                               ? const Icon(Icons.stop_circle_outlined)
                               : const Icon(Icons.play_arrow),
-                          label: Text(hasActive ? 'Finalizar viaje' : 'Iniciar viaje'),
+                          label: Text(
+                            hasActive ? 'Finalizar viaje' : 'Iniciar viaje',
+                          ),
                           onPressed: _tripBusy ? null : () => _toggleTrip(v),
                         );
                       },
@@ -440,8 +545,10 @@ class _ChoferViewState extends State<ChoferView> {
               return const Padding(
                 padding: EdgeInsets.symmetric(vertical: 16),
                 child: Center(
-                  child: Text('Sin viajes registrados.',
-                      style: TextStyle(color: Colors.grey)),
+                  child: Text(
+                    'Sin viajes registrados.',
+                    style: TextStyle(color: Colors.grey),
+                  ),
                 ),
               );
             }
@@ -461,9 +568,7 @@ class _ChoferViewState extends State<ChoferView> {
                       ),
                       isThreeLine: true,
                       trailing: t['cantidad_pasajeros'] != null
-                          ? Chip(
-                              label: Text('${t['cantidad_pasajeros']} pax'),
-                            )
+                          ? Chip(label: Text('${t['cantidad_pasajeros']} pax'))
                           : null,
                     ),
                   ),
@@ -493,8 +598,10 @@ class _ChoferViewState extends State<ChoferView> {
               return const Padding(
                 padding: EdgeInsets.symmetric(vertical: 16),
                 child: Center(
-                  child: Text('Sin multas. ¡Bien hecho!',
-                      style: TextStyle(color: Colors.grey)),
+                  child: Text(
+                    'Sin multas. ¡Bien hecho!',
+                    style: TextStyle(color: Colors.grey),
+                  ),
                 ),
               );
             }
@@ -599,7 +706,8 @@ class _ControlLinesTab extends StatefulWidget {
 
 class _ControlLinesTabState extends State<_ControlLinesTab> {
   final _transit = TransitService();
-  late Future<List<Map<String, dynamic>>> _lines = _transit.myManagedLines();
+  late final Future<List<Map<String, dynamic>>> _lines = _transit
+      .myManagedLines();
 
   @override
   Widget build(BuildContext context) {
@@ -622,12 +730,17 @@ class _ControlLinesTabState extends State<_ControlLinesTab> {
             final l = list[i];
             return ListTile(
               leading: const Icon(Icons.alt_route),
-              title: Text(l['nombre_linea'] as String? ?? 'Línea ${l['id_linea']}'),
+              title: Text(
+                l['nombre_linea'] as String? ?? 'Línea ${l['id_linea']}',
+              ),
               subtitle: Text(l['descripcion'] as String? ?? ''),
-              trailing: Chip(label: Text(l['activo'] == true ? 'Activa' : 'Inactiva')),
+              trailing: Chip(
+                label: Text(l['activo'] == true ? 'Activa' : 'Inactiva'),
+              ),
               onTap: () => Navigator.of(context).push(
                 MaterialPageRoute(
-                  builder: (_) => _LineDetailScreen(lineId: l['id_linea'] as int),
+                  builder: (_) =>
+                      _LineDetailScreen(lineId: l['id_linea'] as int),
                 ),
               ),
             );
@@ -663,7 +776,9 @@ class _LineDetailScreen extends StatelessWidget {
               for (final r in list)
                 ListTile(
                   leading: const Icon(Icons.route),
-                  title: Text(r['nombre_ruta'] as String? ?? 'Ruta ${r['id_ruta']}'),
+                  title: Text(
+                    r['nombre_ruta'] as String? ?? 'Ruta ${r['id_ruta']}',
+                  ),
                   subtitle: Text(r['descripcion_trazado'] as String? ?? ''),
                 ),
             ],
@@ -683,12 +798,11 @@ class _ControlVehiclesTab extends StatefulWidget {
 
 class _ControlVehiclesTabState extends State<_ControlVehiclesTab> {
   final _transit = TransitService();
-  late Future<List<Map<String, dynamic>>> _vehicles =
-      _transit.activeVehicles();
+  late Future<List<Map<String, dynamic>>> _vehicles = _transit.activeVehicles();
 
   void _reload() => setState(() {
-        _vehicles = _transit.activeVehicles();
-      });
+    _vehicles = _transit.activeVehicles();
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -698,9 +812,7 @@ class _ControlVehiclesTabState extends State<_ControlVehiclesTab> {
           padding: const EdgeInsets.all(12),
           child: Row(
             children: [
-              const Expanded(
-                child: Text('Vehículos activos en tiempo real'),
-              ),
+              const Expanded(child: Text('Vehículos activos en tiempo real')),
               IconButton(
                 tooltip: 'Actualizar',
                 icon: const Icon(Icons.refresh),
@@ -737,7 +849,11 @@ class _ControlVehiclesTabState extends State<_ControlVehiclesTab> {
                       'Línea: ${v['nombre_linea'] ?? '—'}',
                     ),
                     trailing: lat != null && lng != null
-                        ? Chip(label: Text('${lat.toStringAsFixed(3)}, ${lng.toStringAsFixed(3)}'))
+                        ? Chip(
+                            label: Text(
+                              '${lat.toStringAsFixed(3)}, ${lng.toStringAsFixed(3)}',
+                            ),
+                          )
                         : null,
                   );
                 },
@@ -762,8 +878,8 @@ class _ControlChoferesTabState extends State<_ControlChoferesTab> {
   late Future<List<Map<String, dynamic>>> _choferes = _transit.allChoferes();
 
   void _reload() => setState(() {
-        _choferes = _transit.allChoferes();
-      });
+    _choferes = _transit.allChoferes();
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -811,7 +927,9 @@ class _ControlChoferesTabState extends State<_ControlChoferesTab> {
                   }
                   return ListTile(
                     leading: const Icon(Icons.badge_outlined),
-                    title: Text(nombre.isEmpty ? 'Chofer #${c['id_chofer']}' : nombre),
+                    title: Text(
+                      nombre.isEmpty ? 'Chofer #${c['id_chofer']}' : nombre,
+                    ),
                     subtitle: Text(
                       'CI: $ci • Lic: ${c['licencia'] ?? '—'} • '
                       'Tel: $telefono',
@@ -842,8 +960,8 @@ class _ControlFinesTabState extends State<_ControlFinesTab> {
   late Future<List<Map<String, dynamic>>> _fines = _transit.finesIssuedByMe();
 
   void _reload() => setState(() {
-        _fines = _transit.finesIssuedByMe();
-      });
+    _fines = _transit.finesIssuedByMe();
+  });
 
   Future<void> _createFine() async {
     final choferIdCtrl = TextEditingController();
@@ -900,9 +1018,9 @@ class _ControlFinesTabState extends State<_ControlFinesTab> {
     final monto = double.tryParse(montoCtrl.text);
     if (choferId == null || monto == null || motivoCtrl.text.isEmpty) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Datos inválidos')),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('Datos inválidos')));
       return;
     }
     try {
@@ -912,15 +1030,15 @@ class _ControlFinesTabState extends State<_ControlFinesTab> {
         monto: monto,
       );
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Multa registrada')),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('Multa registrada')));
       _reload();
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('No se pudo crear: $e')),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('No se pudo crear: $e')));
     }
   }
 
@@ -970,12 +1088,14 @@ class _ControlFinesTabState extends State<_ControlFinesTab> {
                     ),
                     trailing: PopupMenuButton<String>(
                       onSelected: (v) async {
-                        await _transit.setFineStatus(
-                            m['id_multa'] as int, v);
+                        await _transit.setFineStatus(m['id_multa'] as int, v);
                         _reload();
                       },
                       itemBuilder: (_) => const [
-                        PopupMenuItem(value: 'pendiente', child: Text('Pendiente')),
+                        PopupMenuItem(
+                          value: 'pendiente',
+                          child: Text('Pendiente'),
+                        ),
                         PopupMenuItem(value: 'pagada', child: Text('Pagada')),
                         PopupMenuItem(value: 'anulada', child: Text('Anulada')),
                       ],
@@ -1126,9 +1246,9 @@ class _UserRolesViewState extends State<UserRolesView> {
       );
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('No se pudo asignar el rol: $e')),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('No se pudo asignar el rol: $e')));
     }
   }
 
@@ -1224,13 +1344,33 @@ class ToolsView extends StatelessWidget {
 
   static const _options = [
     (icon: Icons.dashboard, title: 'Dashboard', subtitle: 'Metricas generales'),
-    (icon: Icons.route, title: 'Lineas', subtitle: 'Administrar lineas de trufis'),
+    (
+      icon: Icons.route,
+      title: 'Lineas',
+      subtitle: 'Administrar lineas de trufis',
+    ),
     (icon: Icons.alt_route, title: 'Rutas', subtitle: 'Rutas y recorridos'),
-    (icon: Icons.people_alt, title: 'Choferes', subtitle: 'Conductores y vehiculos'),
-    (icon: Icons.bar_chart, title: 'Reportes', subtitle: 'Estadisticas y exportes'),
-    (icon: Icons.notifications_none, title: 'Notificaciones', subtitle: 'Avisos a usuarios'),
+    (
+      icon: Icons.people_alt,
+      title: 'Choferes',
+      subtitle: 'Conductores y vehiculos',
+    ),
+    (
+      icon: Icons.bar_chart,
+      title: 'Reportes',
+      subtitle: 'Estadisticas y exportes',
+    ),
+    (
+      icon: Icons.notifications_none,
+      title: 'Notificaciones',
+      subtitle: 'Avisos a usuarios',
+    ),
     (icon: Icons.payments, title: 'Tarifas', subtitle: 'Precios y descuentos'),
-    (icon: Icons.settings_outlined, title: 'Configuracion', subtitle: 'Ajustes del sistema'),
+    (
+      icon: Icons.settings_outlined,
+      title: 'Configuracion',
+      subtitle: 'Ajustes del sistema',
+    ),
   ];
 
   @override
@@ -1259,7 +1399,10 @@ class ToolsView extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Icon(option.icon, color: Theme.of(context).colorScheme.primary),
+                  Icon(
+                    option.icon,
+                    color: Theme.of(context).colorScheme.primary,
+                  ),
                   const SizedBox(height: 8),
                   Text(
                     option.title,
@@ -1295,10 +1438,7 @@ class ComingSoonScreen extends StatelessWidget {
           children: [
             const Icon(Icons.construction, size: 64),
             const SizedBox(height: 16),
-            Text(
-              title,
-              style: Theme.of(context).textTheme.headlineSmall,
-            ),
+            Text(title, style: Theme.of(context).textTheme.headlineSmall),
             const SizedBox(height: 8),
             const Text('En construcción'),
           ],

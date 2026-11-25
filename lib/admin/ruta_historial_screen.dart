@@ -65,11 +65,33 @@ class _RutaHistorialScreenState extends State<RutaHistorialScreen> {
   List<LineaConRutasHistorial> _lineas = const [];
   bool _cargando = true;
   String? _error;
+  final _busquedaController = TextEditingController();
+  String _filtro = '';
 
   @override
   void initState() {
     super.initState();
     _cargar();
+  }
+
+  @override
+  void dispose() {
+    _busquedaController.dispose();
+    super.dispose();
+  }
+
+  List<LineaConRutasHistorial> get _lineasVisibles {
+    final termino = _filtro.trim().toLowerCase();
+    if (termino.isEmpty) return _lineas;
+    return _lineas
+        .where(
+          (linea) =>
+              linea.nombreLinea.toLowerCase().contains(termino) ||
+              linea.rutas.any(
+                (ruta) => ruta.nombreRuta.toLowerCase().contains(termino),
+              ),
+        )
+        .toList();
   }
 
   Future<void> _cargar() async {
@@ -140,13 +162,53 @@ class _RutaHistorialScreenState extends State<RutaHistorialScreen> {
       );
     }
 
-    return ListView.builder(
-      padding: const EdgeInsets.all(16),
-      itemCount: _lineas.length,
-      itemBuilder: (context, index) {
-        final linea = _lineas[index];
-        return _tarjetaLinea(linea);
-      },
+    final visibles = _lineasVisibles;
+
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+          child: Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _busquedaController,
+                  decoration: const InputDecoration(
+                    labelText: 'Buscar línea por nombre',
+                    prefixIcon: Icon(Icons.search),
+                    border: OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                  onChanged: (value) => setState(() => _filtro = value),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Text(
+                '${visibles.length} de ${_lineas.length}',
+                style: TextStyle(fontSize: 12, color: Colors.grey[600]),
+              ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: visibles.isEmpty
+              ? Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Text(
+                      'No se encontraron líneas con "${_filtro.trim()}"',
+                      textAlign: TextAlign.center,
+                    ),
+                  ),
+                )
+              : ListView.builder(
+                  padding: const EdgeInsets.all(16),
+                  itemCount: visibles.length,
+                  itemBuilder: (context, index) =>
+                      _tarjetaLinea(visibles[index]),
+                ),
+        ),
+      ],
     );
   }
 
@@ -163,35 +225,35 @@ class _RutaHistorialScreenState extends State<RutaHistorialScreen> {
               style: Theme.of(context).textTheme.titleMedium,
             ),
             const SizedBox(height: 8),
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
               children: [
                 for (final ruta in linea.rutas)
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Chip(
-                          label: Text(
-                            '${ruta.tipo.etiqueta}: ${ruta.nombreRuta}',
-                          ),
-                        ),
-                      ),
-                      IconButton(
-                        icon: const Icon(Icons.edit, color: Colors.blue),
-                        tooltip: 'Editar ${ruta.tipo.etiqueta}',
-                        onPressed: () => _editarRuta(linea, ruta),
-                      ),
-                    ],
+                  Chip(
+                    label: Text('${ruta.tipo.etiqueta}: ${ruta.nombreRuta}'),
                   ),
               ],
             ),
             const SizedBox(height: 12),
             Align(
               alignment: Alignment.centerRight,
-              child: FilledButton.icon(
-                onPressed: () => _abrirSelector(linea),
-                icon: const Icon(Icons.swap_horiz),
-                label: const Text('Cambiar rutas'),
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                alignment: WrapAlignment.end,
+                children: [
+                  FilledButton.tonalIcon(
+                    onPressed: () => _abrirSelector(linea),
+                    icon: const Icon(Icons.edit_outlined),
+                    label: const Text('Editar ruta'),
+                  ),
+                  FilledButton.icon(
+                    onPressed: () => _abrirSelector(linea),
+                    icon: const Icon(Icons.swap_horiz),
+                    label: const Text('Cambiar rutas'),
+                  ),
+                ],
               ),
             ),
           ],
