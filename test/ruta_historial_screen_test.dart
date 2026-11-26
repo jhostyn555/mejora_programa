@@ -98,6 +98,15 @@ void main() {
     );
   });
 
+  Future<void> abrirRutaEnDialogo(WidgetTester tester, String textoRuta) async {
+    final enDialogo = find.descendant(
+      of: find.byType(AlertDialog),
+      matching: find.text(textoRuta),
+    );
+    await tester.tap(enDialogo);
+    await tester.pumpAndSettle();
+  }
+
   testWidgets('muestra líneas con ruta alterna y abre el selector de rutas', (
     tester,
   ) async {
@@ -117,7 +126,7 @@ void main() {
     expect(find.textContaining('alterna'), findsWidgets);
   });
 
-  testWidgets('el botón de edición abre el formulario de la ruta principal', (
+  testWidgets('el botón editar ruta está en la tarjeta y no hay iconos por ruta', (
     tester,
   ) async {
     await tester.pumpWidget(
@@ -125,13 +134,31 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byTooltip('Editar principal'));
+    expect(find.text('Editar ruta'), findsOneWidget);
+    expect(find.byTooltip('Editar principal'), findsNothing);
+    expect(find.byTooltip('Editar alterna'), findsNothing);
+    expect(find.byIcon(Icons.edit), findsNothing);
+  });
+
+  testWidgets('editar ruta abre el selector y permite editar una sola opción', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(home: RutaHistorialScreen(source: source)),
+    );
     await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Editar ruta'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Rutas de Línea 270'), findsOneWidget);
+
+    await abrirRutaEnDialogo(tester, 'principal: Línea 270 - Ruta ida/vuelta');
 
     expect(find.text('Editar ruta principal'), findsOneWidget);
   });
 
-  testWidgets('el botón de edición abre el formulario de la ruta alterna', (
+  testWidgets('guardar desde editar ruta actualiza solo la ruta principal', (
     tester,
   ) async {
     await tester.pumpWidget(
@@ -139,22 +166,9 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byTooltip('Editar alterna'));
+    await tester.tap(find.text('Editar ruta'));
     await tester.pumpAndSettle();
-
-    expect(find.text('Editar ruta alterna'), findsOneWidget);
-  });
-
-  testWidgets('guardar desde el botón de edición actualiza la ruta principal', (
-    tester,
-  ) async {
-    await tester.pumpWidget(
-      MaterialApp(home: RutaHistorialScreen(source: source)),
-    );
-    await tester.pumpAndSettle();
-
-    await tester.tap(find.byTooltip('Editar principal'));
-    await tester.pumpAndSettle();
+    await abrirRutaEnDialogo(tester, 'principal: Línea 270 - Ruta ida/vuelta');
     await tester.tap(find.text('Guardar'));
     await tester.pumpAndSettle();
 
@@ -162,7 +176,7 @@ void main() {
     expect(find.text('Ruta actualizada correctamente'), findsOneWidget);
   });
 
-  testWidgets('guardar desde el botón de edición actualiza la ruta alterna', (
+  testWidgets('guardar desde editar ruta actualiza solo la ruta alterna', (
     tester,
   ) async {
     await tester.pumpWidget(
@@ -170,13 +184,65 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byTooltip('Editar alterna'));
+    await tester.tap(find.text('Editar ruta'));
     await tester.pumpAndSettle();
+    await abrirRutaEnDialogo(tester, 'alterna: Línea 270');
     await tester.tap(find.text('Guardar'));
     await tester.pumpAndSettle();
 
     expect(source.actualizaciones, [2]);
     expect(find.text('Ruta actualizada correctamente'), findsOneWidget);
+  });
+
+  testWidgets('el buscador filtra las líneas por nombre', (tester) async {
+    final linea270 = LineaConRutasHistorial(
+      idLinea: 7,
+      nombreLinea: 'Línea 270',
+      rutas: source.lineas.first.rutas,
+    );
+    final linea130 = LineaConRutasHistorial(
+      idLinea: 8,
+      nombreLinea: 'Línea 130',
+      rutas: const [],
+    );
+    source = FakeRutaHistorialDataSource(
+      lineas: [linea270, linea130],
+      rutas: source.rutas,
+      puntosPorRuta: source.puntosPorRuta,
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(home: RutaHistorialScreen(source: source)),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Línea 270'), findsOneWidget);
+    expect(find.text('Línea 130'), findsOneWidget);
+    expect(find.text('2 de 2'), findsOneWidget);
+
+    await tester.enterText(find.byType(TextField), '130');
+    await tester.pumpAndSettle();
+
+    expect(find.text('Línea 130'), findsOneWidget);
+    expect(find.text('Línea 270'), findsNothing);
+    expect(find.text('1 de 2'), findsOneWidget);
+  });
+
+  testWidgets('el buscador muestra un mensaje cuando no encuentra líneas', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(home: RutaHistorialScreen(source: source)),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byType(TextField), 'inexistente');
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text('No se encontraron líneas con "inexistente"'),
+      findsOneWidget,
+    );
   });
 
   testWidgets('muestra un estado vacío cuando no hay rutas alternas', (

@@ -1,5 +1,6 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../admin/editar_chofer_datos.dart';
 import 'supabase_config.dart';
 
 /// Roles de la aplicación.
@@ -39,6 +40,12 @@ String roleToDb(AppRole role) {
   }
 }
 
+Map<String, dynamic> paramsAdminSetRoleConLinea(
+  String userId,
+  AppRole role,
+  int? idLinea,
+) => {'target': userId, 'new_role': roleToDb(role), 'p_linea': idLinea};
+
 class Profile {
   final String id;
   final String fullName;
@@ -53,13 +60,13 @@ class Profile {
   });
 
   factory Profile.fromMap(Map<String, dynamic> map) => Profile(
-        id: map['id'] as String,
-        fullName: (map['full_name'] ?? '') as String,
-        role: roleFromString(map['role'] as String?),
-        requestedRole: map['requested_role'] == null
-            ? null
-            : roleFromString(map['requested_role'] as String?),
-      );
+    id: map['id'] as String,
+    fullName: (map['full_name'] ?? '') as String,
+    role: roleFromString(map['role'] as String?),
+    requestedRole: map['requested_role'] == null
+        ? null
+        : roleFromString(map['requested_role'] as String?),
+  );
 }
 
 /// Cuenta de cliente que el administrador puede transformar en control.
@@ -151,11 +158,7 @@ class AuthService {
 
     Map<String, dynamic>? row;
     try {
-      row = await _client
-          .from('profiles')
-          .select()
-          .eq('id', uid)
-          .maybeSingle();
+      row = await _client.from('profiles').select().eq('id', uid).maybeSingle();
       if (row == null) {
         final created = await _client.rpc('ensure_profile');
         if (created is Map) row = Map<String, dynamic>.from(created);
@@ -223,10 +226,7 @@ class AuthService {
   /// Transforma una cuenta de cliente en control (solo admin en el backend).
   Future<void> promoteToControl(String userId) async {
     _requireConfig();
-    await _client.rpc(
-      'promote_to_control',
-      params: {'target': userId},
-    );
+    await _client.rpc('promote_to_control', params: {'target': userId});
   }
 
   /// Usuarios no administradores del panel de roles.
@@ -251,6 +251,42 @@ class AuthService {
     await _client.rpc(
       'admin_set_role',
       params: {'target': userId, 'new_role': roleToDb(role)},
+    );
+  }
+
+  Future<void> adminSetRoleWithLine(
+    String userId,
+    AppRole role,
+    int? idLinea,
+  ) async {
+    _requireConfig();
+    await _client.rpc(
+      'admin_set_role_with_line',
+      params: paramsAdminSetRoleConLinea(userId, role, idLinea),
+    );
+  }
+
+  Future<void> adminSaveDriverVehicle({
+    required String target,
+    required String license,
+    required String plate,
+    required String type,
+    required String description,
+    required int seats,
+    required int lineId,
+  }) async {
+    _requireConfig();
+    await _client.rpc(
+      'admin_save_driver_vehicle',
+      params: paramsAdminSaveDriverVehicle(
+        target: target,
+        license: license,
+        plate: plate,
+        type: type,
+        description: description,
+        seats: seats,
+        lineId: lineId,
+      ),
     );
   }
 }

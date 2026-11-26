@@ -1,12 +1,15 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../auth/auth_service.dart';
+import 'editar_chofer_datos.dart';
+import 'historial_cambio_rol.dart';
 import 'linea_dropdown_item.dart';
 import 'parada.dart';
 import 'punto_control.dart';
 import 'ruta_alterna_store.dart';
 import 'ruta_historial.dart';
 import 'ruta_preview.dart';
+import 'usuarios_por_linea.dart';
 
 Future<T> ejecutarConReversion<T>({
   required Future<T> Function() ejecutar,
@@ -74,17 +77,22 @@ class AdminService {
   // Usuarios y roles
   // ===========================================================================
 
-  /// Busca usuarios por nombre, correo o rol.
-  Future<List<Map<String, dynamic>>> searchUsers({String? query}) async {
+  /// Busca usuarios por nombre, correo o rol y opcionalmente por rol y línea.
+  Future<List<Map<String, dynamic>>> searchUsers({
+    String? query,
+    AppRole? rol,
+    int? idLinea,
+  }) async {
     final users = await _auth.listUsers();
-    final q = (query ?? '').trim().toLowerCase();
-    return users
-        .where((u) {
-          if (q.isEmpty) return true;
-          return u.fullName.toLowerCase().contains(q) ||
-              u.email.toLowerCase().contains(q) ||
-              u.role.name.toLowerCase().contains(q);
-        })
+    final usuarios = users
+        .where(
+          (u) => usuarioCoincideConBusqueda(
+            fullName: u.fullName,
+            email: u.email,
+            role: u.role,
+            query: query,
+          ),
+        )
         .map(
           (u) => {
             'id': u.id,
@@ -95,6 +103,119 @@ class AdminService {
           },
         )
         .toList();
+
+    if (usuarios.isEmpty) return <Map<String, dynamic>>[];
+
+    if (!usuariosRequierenLinea(usuarios, rol: rol)) {
+      return aplicarFiltrosUsuarios(
+        usuarios: usuarios,
+        rol: rol,
+        idLinea: idLinea,
+      );
+    }
+
+    List<Map<String, dynamic>> filas(dynamic valor) => (valor as List)
+        .map((fila) => Map<String, dynamic>.from(fila as Map))
+        .toList();
+
+    Future<List<Map<String, dynamic>>> filasPorIds<T extends Object>(
+      String tabla,
+      String columna,
+      List<T> ids, {
+      required String columnas,
+    }) async {
+      const tamanoLote = 100;
+      final lotes = <Future<List<Map<String, dynamic>>>>[];
+      for (var inicio = 0; inicio < ids.length; inicio += tamanoLote) {
+        final fin = inicio + tamanoLote < ids.length
+            ? inicio + tamanoLote
+            : ids.length;
+        lotes.add(
+          _client
+              .from(tabla)
+              .select(columnas)
+              .inFilter(columna, ids.sublist(inicio, fin))
+              .then(filas),
+        );
+      }
+      if (lotes.isEmpty) return <Map<String, dynamic>>[];
+      final resultados = await Future.wait(lotes);
+      return resultados.expand((lote) => lote).toList();
+    }
+
+    int? idNumerico(Map<String, dynamic> fila, String clave) {
+      final valor = fila[clave];
+      if (valor is int) return valor;
+      if (valor is num) return valor.toInt();
+      if (valor is String) return int.tryParse(valor);
+      return null;
+    }
+
+    final idsUsuarios = usuarios.map((u) => u['id'] as String).toSet().toList();
+    final datosIniciales = await Future.wait<dynamic>([
+      filasPorIds(
+        'persona',
+        'id_usuario',
+        idsUsuarios,
+        columnas: 'id_persona, id_usuario',
+      ),
+      _client.from('linea').select('id_linea, nombre_linea'),
+    ]);
+    final filasPersona = datosIniciales[0] as List<Map<String, dynamic>>;
+    final filasLinea = filas(datosIniciales[1]);
+    final idsPersona = filasPersona
+        .map((p) => idNumerico(p, 'id_persona'))
+        .whereType<int>()
+        .toSet()
+        .toList();
+
+    var filasChofer = <Map<String, dynamic>>[];
+    var filasControl = <Map<String, dynamic>>[];
+    var filasVehiculo = <Map<String, dynamic>>[];
+
+    if (idsPersona.isNotEmpty) {
+      final relaciones = await Future.wait<dynamic>([
+        filasPorIds(
+          'chofer',
+          'id_persona',
+          idsPersona,
+          columnas: 'id_chofer, id_persona, activo',
+        ),
+        filasPorIds(
+          'control',
+          'id_persona',
+          idsPersona,
+          columnas: 'id_control, id_persona, id_linea, activo',
+        ),
+      ]);
+      filasChofer = relaciones[0] as List<Map<String, dynamic>>;
+      filasControl = relaciones[1] as List<Map<String, dynamic>>;
+
+      final idsChofer = filasChofer
+          .map((c) => idNumerico(c, 'id_chofer'))
+          .whereType<int>()
+          .toSet()
+          .toList();
+      if (idsChofer.isNotEmpty) {
+        filasVehiculo = await filasPorIds(
+          'vehiculo',
+          'id_chofer',
+          idsChofer,
+          columnas: 'id_vehiculo, id_chofer, id_linea, activo',
+        );
+      }
+    }
+
+    return usuariosFiltradosPorDatosDeLinea(
+      usuarios: usuarios,
+      personas: filasPersona,
+      choferes: filasChofer,
+      controles: filasControl,
+      vehiculos: filasVehiculo,
+      lineas: filasLinea,
+      rol: rol,
+      idLinea: idLinea,
+    );
   }
 
   /// Usuarios con una solicitud de rol pendiente.
@@ -118,6 +239,67 @@ class AdminService {
     await _auth.adminSetRole(userId, newRole);
   }
 
+  Future<void> setUserRoleWithLine(
+    String userId,
+    AppRole newRole,
+    int? idLinea,
+  ) async {
+    await _auth.adminSetRoleWithLine(userId, newRole, idLinea);
+  }
+
+  Future<DatosChoferCargados> loadDatosChofer(String userId) async {
+    final personas = await _client
+        .from('persona')
+        .select('id_persona')
+        .eq('id_usuario', userId)
+        .limit(1);
+    if (personas.isEmpty) {
+      throw StateError('No se encontró la persona asociada al usuario.');
+    }
+    final idPersona = (personas.first['id_persona'] as num).toInt();
+
+    final choferes = await _client
+        .from('chofer')
+        .select('id_chofer, licencia')
+        .eq('id_persona', idPersona)
+        .limit(1);
+    if (choferes.isEmpty) {
+      throw StateError('El usuario aún no tiene registro de chofer.');
+    }
+    final idChofer = (choferes.first['id_chofer'] as num).toInt();
+
+    final vehiculos = await _client
+        .from('vehiculo')
+        .select(
+          'id_vehiculo, placa, id_linea, activo, tipo_vehiculo, '
+          'descripcion, asientos_totales, asientos_ocupados',
+        )
+        .eq('id_chofer', idChofer)
+        .order('id_vehiculo');
+    final lineas = await getLineasParaDropdown(soloActivas: true);
+
+    return datosChoferDesdeRespuesta(
+      chofer: Map<String, dynamic>.from(choferes.first as Map),
+      vehiculos: vehiculos,
+      lineas: lineas,
+    );
+  }
+
+  Future<void> saveDatosChofer(
+    String userId,
+    DatosChoferFormulario datos,
+  ) async {
+    await _auth.adminSaveDriverVehicle(
+      target: userId,
+      license: datos.licencia,
+      plate: datos.placa,
+      type: datos.tipo,
+      description: datos.descripcion,
+      seats: datos.asientos,
+      lineId: datos.idLinea,
+    );
+  }
+
   /// Aprueba o rechaza una solicitud de rol pendiente.
   Future<void> decideRequest(String userId, bool approve) async {
     await _auth.decideRequest(userId, approve: approve);
@@ -132,6 +314,23 @@ class AdminService {
   static const _columnasLineaUbicacion =
       'origen_nombre, destino_nombre, latitud_origen, longitud_origen, '
       'latitud_destino, longitud_destino';
+
+  Future<Map<int, bool>> getVisibilidadMapaPorLinea() async {
+    final res = await _client
+        .from('linea_mapa_visibilidad')
+        .select('id_linea, visible_en_cliente');
+    return <int, bool>{
+      for (final fila in res)
+        (fila['id_linea'] as int): fila['visible_en_cliente'] == true,
+    };
+  }
+
+  Future<void> setVisibilidadMapa(int idLinea, bool visible) async {
+    await _client.rpc(
+      'set_linea_mapa_visibilidad',
+      params: {'p_id_linea': idLinea, 'p_visible': visible},
+    );
+  }
 
   Future<List<Map<String, dynamic>>> getLineas() async {
     List<dynamic> res;
@@ -446,7 +645,7 @@ class AdminService {
     final res = await _client
         .from('historial_vehiculo_viaje')
         .select(
-          'fecha_inicio, fecha_fin, cantidad_pasajeros, observacion_tiempo, id_vehiculo, id_chofer, id_ruta',
+          'fecha_inicio, fecha_fin, cantidad_pasajeros, observacion_tiempo, id_vehiculo, id_chofer, id_control, id_ruta, id_chofer_snapshot, id_control_snapshot, id_vehiculo_snapshot, id_linea_snapshot, placa_snapshot, nombre_chofer_snapshot, nombre_control_snapshot, descripcion_cambio',
         )
         .order('fecha_inicio', ascending: false);
 
@@ -530,15 +729,29 @@ class AdminService {
         } catch (_) {}
       }
 
+      final fila = <String, dynamic>{
+        ...v,
+        'placa': placa,
+        'linea_nombre': lineaNombre,
+        'transportista': transportista,
+      };
       resultado.add({
         'fecha_inicio': v['fecha_inicio'],
         'fecha_fin': v['fecha_fin'],
         'cantidad_pasajeros': v['cantidad_pasajeros'],
         'observacion_tiempo': v['observacion_tiempo'],
-        'placa': placa,
-        'linea_nombre': lineaNombre,
-        'transportista': transportista,
+        'placa': placaDeHistorial(fila),
+        'linea_nombre': lineaDeHistorial(fila),
+        'transportista': transportistaDeHistorial(fila),
         'ruta_nombre': rutaNombre,
+        'descripcion_cambio': descripcionCambioDeHistorial(fila),
+        'id_chofer_snapshot': v['id_chofer_snapshot'],
+        'id_control_snapshot': v['id_control_snapshot'],
+        'id_vehiculo_snapshot': v['id_vehiculo_snapshot'],
+        'id_linea_snapshot': v['id_linea_snapshot'],
+        'placa_snapshot': v['placa_snapshot'],
+        'nombre_chofer_snapshot': v['nombre_chofer_snapshot'],
+        'nombre_control_snapshot': v['nombre_control_snapshot'],
       });
     }
 
@@ -558,19 +771,36 @@ class AdminService {
         .whereType<int>()
         .toList();
 
-    if (idsVehiculos.isEmpty) return [];
+    final campos =
+        'fecha_inicio, fecha_fin, cantidad_pasajeros, observacion_tiempo, id_vehiculo, id_chofer, id_control, id_ruta, id_chofer_snapshot, id_control_snapshot, id_vehiculo_snapshot, id_linea_snapshot, placa_snapshot, nombre_chofer_snapshot, nombre_control_snapshot, descripcion_cambio';
 
-    final res = await _client
+    final porVehiculo = idsVehiculos.isEmpty
+        ? <dynamic>[]
+        : await _client
+              .from('historial_vehiculo_viaje')
+              .select(campos)
+              .inFilter('id_vehiculo', idsVehiculos)
+              .order('fecha_inicio', ascending: false);
+    final porSnapshot = await _client
         .from('historial_vehiculo_viaje')
-        .select(
-          'fecha_inicio, fecha_fin, cantidad_pasajeros, observacion_tiempo, id_vehiculo, id_chofer, id_ruta',
-        )
-        .inFilter('id_vehiculo', idsVehiculos)
+        .select(campos)
+        .eq('id_linea_snapshot', idLinea)
         .order('fecha_inicio', ascending: false);
 
-    final viajes = (res as List)
-        .map((e) => Map<String, dynamic>.from(e as Map))
-        .toList();
+    final vistos = <String>{};
+    final viajes = <Map<String, dynamic>>[];
+    for (final fila in <dynamic>[...porVehiculo, ...porSnapshot]) {
+      final map = Map<String, dynamic>.from(fila as Map);
+      final clave =
+          '${map['fecha_inicio']}|${map['id_vehiculo']}|'
+          '${map['id_chofer']}|${map['id_vehiculo_snapshot']}';
+      if (vistos.add(clave)) viajes.add(map);
+    }
+    viajes.sort((a, b) {
+      final inicioA = a['fecha_inicio']?.toString() ?? '';
+      final inicioB = b['fecha_inicio']?.toString() ?? '';
+      return inicioB.compareTo(inicioA);
+    });
 
     final resultado = <Map<String, dynamic>>[];
 
@@ -633,37 +863,92 @@ class AdminService {
         } catch (_) {}
       }
 
+      final fila = <String, dynamic>{
+        ...v,
+        'placa': placa,
+        'transportista': transportista,
+      };
       resultado.add({
         'fecha_inicio': v['fecha_inicio'],
         'fecha_fin': v['fecha_fin'],
         'cantidad_pasajeros': v['cantidad_pasajeros'],
         'observacion_tiempo': v['observacion_tiempo'],
-        'placa': placa,
+        'placa': placaDeHistorial(fila),
         'linea_nombre': 'Línea $idLinea',
-        'transportista': transportista,
+        'transportista': transportistaDeHistorial(fila),
         'ruta_nombre': rutaNombre,
+        'descripcion_cambio': descripcionCambioDeHistorial(fila),
+        'id_chofer_snapshot': v['id_chofer_snapshot'],
+        'id_control_snapshot': v['id_control_snapshot'],
+        'id_vehiculo_snapshot': v['id_vehiculo_snapshot'],
+        'id_linea_snapshot': v['id_linea_snapshot'],
+        'placa_snapshot': v['placa_snapshot'],
+        'nombre_chofer_snapshot': v['nombre_chofer_snapshot'],
+        'nombre_control_snapshot': v['nombre_control_snapshot'],
       });
     }
 
     return resultado;
   }
 
+  Future<List<CambioRolHistorial>> getCambiosRol() async {
+    final res = await _client
+        .from('historial_cambio_rol')
+        .select(
+          'id_historial, id_usuario, id_persona, rol_anterior, rol_nuevo, fecha_hora, actor, motivo, detalle',
+        )
+        .order('fecha_hora', ascending: false);
+
+    final filas = (res as List)
+        .map((e) => Map<String, dynamic>.from(e as Map))
+        .toList();
+    final ids = <String>{};
+    for (final fila in filas) {
+      final idUsuario = fila['id_usuario']?.toString();
+      final idActor = fila['actor']?.toString();
+      if (idUsuario != null && idUsuario.isNotEmpty) ids.add(idUsuario);
+      if (idActor != null && idActor.isNotEmpty) ids.add(idActor);
+    }
+
+    final nombres = <String, String>{};
+    if (ids.isNotEmpty) {
+      final perfiles = await _client
+          .from('profiles')
+          .select('id, full_name')
+          .inFilter('id', ids.toList());
+      for (final perfil in perfiles as List) {
+        final map = Map<String, dynamic>.from(perfil as Map);
+        final id = map['id']?.toString();
+        if (id != null) {
+          nombres[id] = map['full_name']?.toString() ?? '';
+        }
+      }
+    }
+
+    return filas
+        .map((fila) => CambioRolHistorial.fromRow(fila, nombres: nombres))
+        .toList();
+  }
+
   // ===========================================================================
   // Reportes
   // ===========================================================================
 
-  /// Reporte de choferes: cantidad de viajes, multas y estado.
+  /// Reporte de choferes activos: cantidad de viajes, multas y línea.
   Future<List<Map<String, dynamic>>> reporteChoferes() async {
     try {
       List<dynamic> choferes = [];
       List<dynamic> viajes = [];
       List<dynamic> multas = [];
       List<dynamic> personas = [];
+      List<dynamic> vehiculos = [];
+      List<dynamic> lineas = [];
 
       await Future.wait([
         _client
             .from('chofer')
             .select('id_chofer, licencia, activo, id_persona')
+            .eq('activo', true)
             .order('id_chofer')
             .then((r) => choferes = r as List)
             .catchError((_) => choferes = []),
@@ -682,6 +967,17 @@ class AdminService {
             .select('id_persona, nombre, ci')
             .then((r) => personas = r as List)
             .catchError((_) => personas = []),
+        _client
+            .from('vehiculo')
+            .select('id_chofer, id_linea, activo')
+            .eq('activo', true)
+            .then((r) => vehiculos = r as List)
+            .catchError((_) => vehiculos = []),
+        _client
+            .from('linea')
+            .select('id_linea, nombre_linea')
+            .then((r) => lineas = r as List)
+            .catchError((_) => lineas = []),
       ]);
 
       if (choferes.isEmpty) return [];
@@ -714,6 +1010,22 @@ class AdminService {
         }
       }
 
+      final nombresLinea = <int, String>{};
+      for (final l in lineas) {
+        final id = l['id_linea'] as int?;
+        if (id != null) {
+          nombresLinea[id] = l['nombre_linea'] as String? ?? '';
+        }
+      }
+
+      final lineasPorChofer = <int, List<int>>{};
+      for (final v in vehiculos) {
+        final idChofer = v['id_chofer'] as int?;
+        final idLinea = v['id_linea'] as int?;
+        if (idChofer == null || idLinea == null) continue;
+        lineasPorChofer.putIfAbsent(idChofer, () => []).add(idLinea);
+      }
+
       final resultado = <Map<String, dynamic>>[];
       for (final c in choferes) {
         final idChofer = c['id_chofer'] as int?;
@@ -721,6 +1033,7 @@ class AdminService {
 
         final idPersona = c['id_persona'] as int?;
         final persona = personasMap[idPersona];
+        final idsLineas = lineasPorChofer[idChofer] ?? const <int>[];
 
         resultado.add({
           'id_chofer': idChofer,
@@ -728,6 +1041,8 @@ class AdminService {
           'ci': persona?['ci'] ?? '',
           'licencia': c['licencia'] ?? '',
           'activo': c['activo'] == true,
+          'lineas': _nombresLineas(idsLineas, nombresLinea),
+          'ids_lineas': idsLineas,
           'total_viajes': viajesPorChofer[idChofer] ?? 0,
           'total_multas': multasCountPorChofer[idChofer] ?? 0,
           'monto_multas': totalMultasPorChofer[idChofer] ?? 0,
@@ -740,18 +1055,20 @@ class AdminService {
     }
   }
 
-  /// Reporte de control: cantidad de multas emitidas, avisos publicados.
+  /// Reporte de control activo: multas emitidas, avisos y línea asignada.
   Future<List<Map<String, dynamic>>> reporteControl() async {
     try {
       List<dynamic> controls = [];
       List<dynamic> multas = [];
       List<dynamic> avisos = [];
       List<dynamic> personas = [];
+      List<dynamic> lineas = [];
 
       await Future.wait([
         _client
             .from('control')
-            .select('id_control, activo, id_persona')
+            .select('id_control, activo, id_persona, id_linea')
+            .eq('activo', true)
             .order('id_control')
             .then((r) => controls = r as List)
             .catchError((_) => controls = []),
@@ -770,6 +1087,11 @@ class AdminService {
             .select('id_persona, nombre, ci')
             .then((r) => personas = r as List)
             .catchError((_) => personas = []),
+        _client
+            .from('linea')
+            .select('id_linea, nombre_linea')
+            .then((r) => lineas = r as List)
+            .catchError((_) => lineas = []),
       ]);
 
       if (controls.isEmpty) return [];
@@ -802,6 +1124,14 @@ class AdminService {
         }
       }
 
+      final nombresLinea = <int, String>{};
+      for (final l in lineas) {
+        final id = l['id_linea'] as int?;
+        if (id != null) {
+          nombresLinea[id] = l['nombre_linea'] as String? ?? '';
+        }
+      }
+
       final resultado = <Map<String, dynamic>>[];
       for (final c in controls) {
         final idControl = c['id_control'] as int?;
@@ -809,12 +1139,16 @@ class AdminService {
 
         final idPersona = c['id_persona'] as int?;
         final persona = personasMap[idPersona];
+        final idLinea = c['id_linea'] as int?;
+        final idsLineas = idLinea == null ? const <int>[] : [idLinea];
 
         resultado.add({
           'id_control': idControl,
           'nombre': persona?['nombre'] ?? 'Sin nombre',
           'ci': persona?['ci'] ?? '',
           'activo': c['activo'] == true,
+          'lineas': _nombresLineas(idsLineas, nombresLinea),
+          'ids_lineas': idsLineas,
           'total_multas': multasPorControl[idControl] ?? 0,
           'monto_multas': totalMontoPorControl[idControl] ?? 0,
           'total_avisos': avisosPorControl[idControl] ?? 0,
@@ -825,6 +1159,17 @@ class AdminService {
     } catch (e) {
       return [];
     }
+  }
+
+  String _nombresLineas(List<int> ids, Map<int, String> nombres) {
+    final nombresLineas = <String>[];
+    for (final id in ids) {
+      final nombre = nombres[id];
+      if (nombre != null && nombre.trim().isNotEmpty) {
+        nombresLineas.add(nombre.trim());
+      }
+    }
+    return nombresLineas.join(', ');
   }
 
   // ===========================================================================
@@ -975,11 +1320,19 @@ class AdminService {
   }
 
   /// Lista de líneas para el DropdownButton del dashboard.
-  Future<List<Map<String, dynamic>>> getLineasParaDropdown() async {
-    final res = await _client
-        .from('linea')
-        .select('id_linea, nombre_linea')
-        .order('nombre_linea');
+  Future<List<Map<String, dynamic>>> getLineasParaDropdown({
+    bool soloActivas = false,
+  }) async {
+    final res = soloActivas
+        ? await _client
+              .from('linea')
+              .select('id_linea, nombre_linea')
+              .eq('activo', true)
+              .order('nombre_linea')
+        : await _client
+              .from('linea')
+              .select('id_linea, nombre_linea')
+              .order('nombre_linea');
     return (res as List)
         .map((e) => Map<String, dynamic>.from(e as Map))
         .toList();
@@ -1056,11 +1409,12 @@ class AdminService {
     );
     final nombreLinea = (filaLinea['nombre_linea'] as String?) ?? '';
     final filasRuta = await origen.fetchRutas();
-    final rutas = filasRuta
-        .where((r) => (r['id_linea'] as num?)?.toInt() == idLinea)
-        .map((r) => RutaHistorial.fromRow(r, nombreLinea: nombreLinea))
-        .toList()
-      ..sort((a, b) => a.tipo.index.compareTo(b.tipo.index));
+    final rutas =
+        filasRuta
+            .where((r) => (r['id_linea'] as num?)?.toInt() == idLinea)
+            .map((r) => RutaHistorial.fromRow(r, nombreLinea: nombreLinea))
+            .toList()
+          ..sort((a, b) => a.tipo.index.compareTo(b.tipo.index));
     return rutas;
   }
 
@@ -1210,7 +1564,7 @@ class AdminService {
     final res = await _client
         .from('aviso')
         .select(
-          'id_aviso, mensaje, fecha_hora, id_ruta, id_control, id_cliente',
+          'id_aviso, titulo, mensaje, fecha_hora, id_ruta, id_control, id_cliente',
         )
         .order('fecha_hora', ascending: false);
 
@@ -1219,19 +1573,26 @@ class AdminService {
         .toList();
   }
 
+  /// Publica un aviso mediante la RPC `create_aviso`.
+  ///
+  /// La RPC resuelve el control emisor cuando corresponde y permite avisos
+  /// generales del administrador (sin control asociado), evitando el error de
+  /// clave foránea que producía insertar `id_control = 0`.
   Future<void> crearAviso({
+    required String titulo,
     required String mensaje,
-    required int idControl,
     int? idRuta,
-    String? idCliente,
+    int? idCliente,
   }) async {
-    await _client.from('aviso').insert({
-      'mensaje': mensaje.trim(),
-      'id_control': idControl,
-      'id_ruta': idRuta,
-      'id_cliente': idCliente,
-      'fecha_hora': DateTime.now().toUtc().toIso8601String(),
-    });
+    await _client.rpc(
+      'create_aviso',
+      params: {
+        'p_titulo': titulo.trim(),
+        'p_mensaje': mensaje.trim(),
+        'p_id_ruta': idRuta,
+        'p_id_cliente': idCliente,
+      },
+    );
   }
 
   Future<void> eliminarAviso(int idAviso) async {
