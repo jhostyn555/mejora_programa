@@ -29,6 +29,7 @@ import 'package:trufi_core_utils/trufi_core_utils.dart' show OverlayManager;
 import 'auth/account_screen.dart';
 import 'auth/person_button.dart';
 import 'auth/supabase_config.dart';
+import 'cliente/metodo_pago_screen.dart';
 import 'l10n/app_localizations.dart';
 import 'live_map/live_map_engine_wrapper.dart';
 import 'live_map/live_map_screen.dart';
@@ -491,6 +492,8 @@ Future<void> main() async {
         FaresTrufiScreen(config: cochabambaFaresConfig),
         FeedbackTrufiScreen(config: FeedbackConfig(feedbackUrl: _feedbackUrl)),
         SettingsTrufiScreen(),
+        // Método de pago del cliente: línea, vehículos en vivo y registro.
+        MetodoPagoTrufiScreen(mapaEnVivo: _mapaEnVivo),
         // Cuenta: inicio de sesion, roles y acceso al panel administrativo.
         AccountTrufiScreen(),
         AboutTrufiScreen(

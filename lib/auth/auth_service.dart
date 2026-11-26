@@ -274,6 +274,9 @@ class AuthService {
     required String description,
     required int seats,
     required int lineId,
+    int? idTipo,
+    int? idMarca,
+    int? idModelo,
   }) async {
     _requireConfig();
     await _client.rpc(
@@ -286,6 +289,9 @@ class AuthService {
         description: description,
         seats: seats,
         lineId: lineId,
+        idTipo: idTipo,
+        idMarca: idMarca,
+        idModelo: idModelo,
       ),
     );
   }

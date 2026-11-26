@@ -1,5 +1,7 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'catalogo_vehiculo.dart';
+
 class DatosChoferCargados {
   const DatosChoferCargados({
     required this.licencia,
@@ -10,6 +12,10 @@ class DatosChoferCargados {
     required this.asientosOcupados,
     required this.idLinea,
     required this.lineas,
+    this.catalogo = const CatalogoVehiculos(tipos: [], marcas: [], modelos: []),
+    this.idTipoCatalogo,
+    this.idMarcaCatalogo,
+    this.idModeloCatalogo,
   });
 
   final String licencia;
@@ -20,6 +26,10 @@ class DatosChoferCargados {
   final int asientosOcupados;
   final int? idLinea;
   final List<Map<String, dynamic>> lineas;
+  final CatalogoVehiculos catalogo;
+  final int? idTipoCatalogo;
+  final int? idMarcaCatalogo;
+  final int? idModeloCatalogo;
 
   DatosChoferCargados copyWith({
     String? licencia,
@@ -30,6 +40,10 @@ class DatosChoferCargados {
     int? asientosOcupados,
     int? idLinea,
     List<Map<String, dynamic>>? lineas,
+    CatalogoVehiculos? catalogo,
+    int? idTipoCatalogo,
+    int? idMarcaCatalogo,
+    int? idModeloCatalogo,
   }) {
     return DatosChoferCargados(
       licencia: licencia ?? this.licencia,
@@ -40,6 +54,10 @@ class DatosChoferCargados {
       asientosOcupados: asientosOcupados ?? this.asientosOcupados,
       idLinea: idLinea ?? this.idLinea,
       lineas: lineas ?? this.lineas,
+      catalogo: catalogo ?? this.catalogo,
+      idTipoCatalogo: idTipoCatalogo ?? this.idTipoCatalogo,
+      idMarcaCatalogo: idMarcaCatalogo ?? this.idMarcaCatalogo,
+      idModeloCatalogo: idModeloCatalogo ?? this.idModeloCatalogo,
     );
   }
 }
@@ -52,6 +70,9 @@ class DatosChoferFormulario {
     required this.descripcion,
     required this.asientos,
     required this.idLinea,
+    this.idTipo,
+    this.idMarca,
+    this.idModelo,
   });
 
   final String licencia;
@@ -60,6 +81,9 @@ class DatosChoferFormulario {
   final String descripcion;
   final int asientos;
   final int idLinea;
+  final int? idTipo;
+  final int? idMarca;
+  final int? idModelo;
 }
 
 typedef CargarDatosChoferAdmin = Future<DatosChoferCargados> Function();
@@ -133,6 +157,7 @@ DatosChoferCargados datosChoferDesdeRespuesta({
   required Map<String, dynamic> chofer,
   required List<dynamic> vehiculos,
   required List<dynamic> lineas,
+  CatalogoVehiculos? catalogo,
 }) {
   final filasVehiculos = vehiculos
       .whereType<Map>()
@@ -171,6 +196,11 @@ DatosChoferCargados datosChoferDesdeRespuesta({
     asientosOcupados: _idEntero(vehiculo?['asientos_ocupados']) ?? 0,
     idLinea: idLinea,
     lineas: filasLineas,
+    catalogo:
+        catalogo ?? const CatalogoVehiculos(tipos: [], marcas: [], modelos: []),
+    idTipoCatalogo: _idEntero(vehiculo?['id_tipo_vehiculo']),
+    idMarcaCatalogo: _idEntero(vehiculo?['id_marca_vehiculo']),
+    idModeloCatalogo: _idEntero(vehiculo?['id_modelo_vehiculo']),
   );
 }
 
@@ -182,6 +212,9 @@ Map<String, dynamic> paramsAdminSaveDriverVehicle({
   required String description,
   required int seats,
   required int lineId,
+  int? idTipo,
+  int? idMarca,
+  int? idModelo,
 }) {
   return {
     'target': target,
@@ -191,6 +224,9 @@ Map<String, dynamic> paramsAdminSaveDriverVehicle({
     'p_description': description.trim(),
     'p_seats': seats,
     'p_line': lineId,
+    'p_id_tipo': ?idTipo,
+    'p_id_marca': ?idMarca,
+    'p_id_modelo': ?idModelo,
   };
 }
 

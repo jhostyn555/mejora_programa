@@ -9,7 +9,17 @@ import 'live_map_layer.dart';
 import 'live_map_source.dart';
 import 'live_map_state.dart';
 
-class MapaEnVivoGlobal implements ProveedorCapaMapaEnVivo {
+abstract class MapaEnVivoPago {
+  ValueListenable<int> get fotograma;
+
+  EstadoMapaEnVivo get estado;
+
+  Future<void> establecerIdLinea(int? idLinea);
+
+  void dispose();
+}
+
+class MapaEnVivoGlobal implements ProveedorCapaMapaEnVivo, MapaEnVivoPago {
   MapaEnVivoGlobal({
     SupabaseLiveMapSource? source,
     this.intervaloAnimacion = const Duration(milliseconds: 220),
@@ -32,6 +42,7 @@ class MapaEnVivoGlobal implements ProveedorCapaMapaEnVivo {
 
   int? get idLinea => _idLinea;
 
+  @override
   EstadoMapaEnVivo get estado => _estado;
 
   @override
@@ -45,36 +56,55 @@ class MapaEnVivoGlobal implements ProveedorCapaMapaEnVivo {
   Future<void> establecerCodigoRuta(String? codigoRuta) async {
     final codigo = codigoRuta?.trim();
     if (codigo == _codigoRuta) return;
-    await _suscripcion?.cancel();
-    _suscripcion = null;
-    _timer?.cancel();
-    _timer = null;
     _codigoRuta = codigo;
-    _idLinea = null;
-    _estado = const EstadoMapaEnVivo();
-    _fotograma.value = 0;
+    await _reiniciar();
     if (codigo == null || codigo.isEmpty) return;
 
     try {
       final rutas = await _source.listarMapeosRutas();
       final idLinea = idLineaParaCodigoRuta(codigo, rutas);
       if (idLinea == null || _codigoRuta != codigo) return;
-      _idLinea = idLinea;
-      final controlador = ControladorMapaEnVivo(_source);
-      _suscripcion = controlador
-          .watch(idLinea: idLinea)
-          .listen(
-            (estado) => _estado = estado,
-            onError: (_) => _estado = const EstadoMapaEnVivo(),
-          );
-      _timer = Timer.periodic(intervaloAnimacion, (_) {
-        _fotograma.value = (_fotograma.value + 1) % 4;
-      });
+      _escucharLinea(idLinea);
     } catch (_) {
       _estado = const EstadoMapaEnVivo();
     }
   }
 
+  /// Muestra en tiempo real los vehículos de una línea elegida directamente
+  /// (por ejemplo desde el flujo de métodos de pago del cliente).
+  @override
+  Future<void> establecerIdLinea(int? idLinea) async {
+    await _reiniciar();
+    _idLinea = idLinea;
+    if (idLinea == null) return;
+    _escucharLinea(idLinea);
+  }
+
+  Future<void> _reiniciar() async {
+    await _suscripcion?.cancel();
+    _suscripcion = null;
+    _timer?.cancel();
+    _timer = null;
+    _idLinea = null;
+    _estado = const EstadoMapaEnVivo();
+    _fotograma.value = 0;
+  }
+
+  void _escucharLinea(int idLinea) {
+    _idLinea = idLinea;
+    final controlador = ControladorMapaEnVivo(_source);
+    _suscripcion = controlador
+        .watch(idLinea: idLinea)
+        .listen(
+          (estado) => _estado = estado,
+          onError: (_) => _estado = const EstadoMapaEnVivo(),
+        );
+    _timer = Timer.periodic(intervaloAnimacion, (_) {
+      _fotograma.value = (_fotograma.value + 1) % 4;
+    });
+  }
+
+  @override
   void dispose() {
     _suscripcion?.cancel();
     _suscripcion = null;

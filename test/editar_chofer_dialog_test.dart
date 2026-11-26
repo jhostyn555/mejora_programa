@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:trufi/admin/catalogo_vehiculo.dart';
 import 'package:trufi/admin/editar_chofer_datos.dart';
 import 'package:trufi/admin/editar_chofer_dialog.dart';
 
@@ -16,6 +17,45 @@ void main() {
       {'id_linea': 1, 'nombre_linea': 'Línea 1'},
       {'id_linea': 2, 'nombre_linea': 'Línea 2'},
     ],
+    catalogo: CatalogoVehiculos(
+      tipos: const [
+        TipoVehiculoCatalogo(id: 1, nombre: 'Trufi', activo: true),
+        TipoVehiculoCatalogo(id: 2, nombre: 'Micro', activo: true),
+      ],
+      marcas: const [
+        MarcaVehiculoCatalogo(
+          id: 10,
+          idTipo: 1,
+          nombre: 'Toyota',
+          activo: true,
+        ),
+        MarcaVehiculoCatalogo(
+          id: 20,
+          idTipo: 1,
+          nombre: 'Nissan',
+          activo: true,
+        ),
+      ],
+      modelos: const [
+        ModeloVehiculoCatalogo(
+          id: 100,
+          idTipo: 1,
+          idMarca: 10,
+          nombre: 'Corolla',
+          activo: true,
+        ),
+        ModeloVehiculoCatalogo(
+          id: 200,
+          idTipo: 1,
+          idMarca: 20,
+          nombre: 'Sentra',
+          activo: true,
+        ),
+      ],
+    ),
+    idTipoCatalogo: 1,
+    idMarcaCatalogo: 10,
+    idModeloCatalogo: 100,
   );
 
   Future<void> abrirDialogo(
@@ -188,6 +228,22 @@ void main() {
     expect(guardado!.asientos, 5);
     expect(guardado!.idLinea, 2);
     expect(resultado, isTrue);
+  });
+
+  testWidgets('guarda los ids del catalogo precargados', (tester) async {
+    DatosChoferFormulario? guardado;
+    await abrirDialogo(
+      tester,
+      cargarDatos: () async => datosValidos(),
+      guardarDatos: (datos) async => guardado = datos,
+    );
+
+    await tocar(tester, find.byKey(const Key('editar-chofer-guardar')));
+
+    expect(guardado, isNotNull);
+    expect(guardado!.idTipo, 1);
+    expect(guardado!.idMarca, 10);
+    expect(guardado!.idModelo, 100);
   });
 
   testWidgets('muestra error de carga y permite reintentar', (tester) async {

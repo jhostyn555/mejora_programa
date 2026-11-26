@@ -176,6 +176,36 @@ void main() {
     }
   });
 
+  testWidgets('editar línea traslada las paradas del programa al guardar', (
+    tester,
+  ) async {
+    final resultado = Completer<Map<String, dynamic>?>();
+    await abrirDialogo(
+      tester,
+      title: 'Editar línea',
+      nombre: 'MiniBus 270',
+      origenNombre: 'Plaza Tarija',
+      destinoNombre: 'Avenida Pantaleón Dalence',
+      paradasIniciales: const [
+        ParadaInput(nombre: 'Parada A', latitud: -17.38, longitud: -66.16),
+      ],
+      resultadoEscucha: resultado,
+    );
+
+    expect(find.text('Paradas del programa: 1'), findsOneWidget);
+
+    await tester.enterText(campo('Nombre de la parada'), 'Parada Editada');
+    await tester.tap(find.widgetWithText(FilledButton, 'Guardar'));
+    await tester.pumpAndSettle();
+
+    final datos = await resultado.future;
+    expect(datos, isNotNull);
+    final paradas = datos!['paradas'] as List<ParadaInput>;
+    expect(paradas.single.nombre, 'Parada Editada');
+    expect(paradas.single.latitud, -17.38);
+    expect(paradas.single.longitud, -66.16);
+  });
+
   testWidgets('editar ruta devuelve el preview con el nombre indicado', (
     tester,
   ) async {

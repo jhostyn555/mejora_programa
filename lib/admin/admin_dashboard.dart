@@ -3,19 +3,24 @@ import 'package:flutter/material.dart';
 
 import '../auth/auth_service.dart';
 import 'admin_service.dart';
+import 'dashboard_stats.dart';
 import 'aviso_form_dialog.dart';
 import 'cambiar_rol_dialog.dart';
+import 'catalogo_vehiculos_screen.dart';
 import 'editar_chofer_datos.dart';
 import 'editar_chofer_dialog.dart';
 import 'historial_cambio_rol_list.dart';
+import 'historial_vehiculos_screen.dart';
 import 'linea_dropdown_item.dart';
 import 'linea_ruta_form_dialog.dart';
 import 'lineas_actions.dart';
+import 'modelos_vehiculos_screen.dart';
 import 'parada.dart';
 import 'punto_control.dart';
 import 'reporte_filtro.dart';
 import 'ruta_historial_screen.dart';
 import 'ruta_preview.dart';
+import 'tarifas_screen.dart';
 import 'usuarios_linea_dropdown.dart';
 import 'usuarios_por_linea.dart';
 import 'usuarios_rol_dropdown.dart';
@@ -26,6 +31,9 @@ export 'cambiar_rol_dialog.dart';
 enum AdminMenu {
   dashboard,
   lineas,
+  modelosVehiculos,
+  catalogoVehiculos,
+  historialVehiculos,
   rutasAlternas,
   usuarios,
   historiales,
@@ -211,7 +219,13 @@ class _AdminDashboardState extends State<AdminDashboard> {
       currentRole: currentRole,
       resultado: resultado,
     );
-    if (params == null) return;
+    if (params == null) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('El usuario ya tiene ese rol')),
+      );
+      return;
+    }
 
     try {
       await _service.setUserRoleWithLine(params.id, params.rol, params.idLinea);
@@ -225,16 +239,21 @@ class _AdminDashboardState extends State<AdminDashboard> {
       ScaffoldMessenger.of(
         context,
       ).showSnackBar(SnackBar(content: Text(mensaje)));
+      setState(() {
+        _stats = ajustarConteoRoles(
+          _stats,
+          rolAnterior: currentRole.name,
+          rolNuevo: params.rol.name,
+        );
+      });
       _loadUsers();
+      _loadStats();
+      _loadGraficos();
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-            'No se pudo cambiar el rol. Revisa los datos e inténtalo otra vez.',
-          ),
-        ),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(mensajeErrorCambioRol(e))));
     }
   }
 
@@ -319,6 +338,10 @@ class _AdminDashboardState extends State<AdminDashboard> {
 
           // Tarjetas de estadísticas
           _estadisticasRow(esMovil),
+
+          const SizedBox(height: 24),
+
+          _usuariosPorRolCard(),
 
           const SizedBox(height: 24),
 
@@ -594,6 +617,68 @@ class _AdminDashboardState extends State<AdminDashboard> {
     }
   }
 
+  Widget _usuariosPorRolCard() {
+    final total = _stats['total_usuarios'] ?? 0;
+    final roles = [
+      ('Clientes', _stats['clientes'] ?? 0, Colors.blue),
+      ('Choferes', _stats['choferes'] ?? 0, Colors.green),
+      ('Control', _stats['controles'] ?? 0, Colors.orange),
+      ('Administradores', _stats['admins'] ?? 0, Colors.purple),
+    ];
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const Icon(Icons.people_outline),
+                const SizedBox(width: 8),
+                const Expanded(
+                  child: Text(
+                    'Usuarios por rol',
+                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                  ),
+                ),
+                Chip(label: Text('Total: $total')),
+              ],
+            ),
+            const SizedBox(height: 8),
+            const Text(
+              'Cada usuario se cuenta una sola vez segun su rol actual.',
+              style: TextStyle(fontSize: 12, color: Colors.grey),
+            ),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 16,
+              runSpacing: 8,
+              children: [
+                for (final (titulo, cantidad, color) in roles)
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        width: 12,
+                        height: 12,
+                        decoration: BoxDecoration(
+                          color: color,
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Text('$titulo: $cantidad'),
+                    ],
+                  ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _statCard(String titulo, String valor, IconData icono, Color color) {
     final esMovil = _esPantallaPequena(context);
 
@@ -638,13 +723,20 @@ class _AdminDashboardState extends State<AdminDashboard> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text(
-              'Líneas con más Choferes',
-              style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+            Row(
+              children: [
+                const Expanded(
+                  child: Text(
+                    'Choferes por línea',
+                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                  ),
+                ),
+                Chip(label: Text('Total: ${_stats['choferes'] ?? 0}')),
+              ],
             ),
             const SizedBox(height: 12),
             if (_lineasConChoferes.isEmpty)
-              const Center(child: Text('No hay datos disponibles'))
+              const Center(child: Text('No hay choferes registrados'))
             else
               SizedBox(
                 height: 280,
@@ -867,7 +959,6 @@ class _AdminDashboardState extends State<AdminDashboard> {
                     final nombre = l['nombre_linea'] as String? ?? '';
                     final descripcion = l['descripcion'] as String? ?? '';
                     final activo = l['activo'] == true;
-                    final visibleMapa = _visibilidadMapaPorLinea[id] ?? false;
                     final origen = l['origen_nombre'] as String? ?? '';
                     final destino = l['destino_nombre'] as String? ?? '';
                     final ubicacion = (origen.isNotEmpty || destino.isNotEmpty)
@@ -900,16 +991,6 @@ class _AdminDashboardState extends State<AdminDashboard> {
                                 await _service.updateLinea(id, activo: val);
                                 _loadLineas();
                               },
-                            ),
-                            Tooltip(
-                              message: 'Mostrar en el mapa del cliente',
-                              child: Switch(
-                                value: visibleMapa,
-                                onChanged: (val) async {
-                                  await _service.setVisibilidadMapa(id, val);
-                                  _loadLineas();
-                                },
-                              ),
                             ),
                             IconButton(
                               icon: const Icon(Icons.edit, color: Colors.blue),
@@ -1237,7 +1318,33 @@ class _AdminDashboardState extends State<AdminDashboard> {
                       trailing: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          if (role == AppRole.chofer)
+                          if (role == AppRole.chofer) ...[
+                            Builder(
+                              builder: (context) {
+                                final idLinea = idLineaDeFila(u);
+                                final visible = idLinea == null
+                                    ? false
+                                    : (_visibilidadMapaPorLinea[idLinea] ??
+                                          false);
+                                return IconButton(
+                                  tooltip:
+                                      'Mostrar chofer en el mapa del cliente',
+                                  icon: Icon(
+                                    Icons.visibility,
+                                    color: visible ? Colors.green : Colors.grey,
+                                  ),
+                                  onPressed: idLinea == null
+                                      ? null
+                                      : () async {
+                                          await _service.setVisibilidadMapa(
+                                            idLinea,
+                                            !visible,
+                                          );
+                                          _loadLineas();
+                                        },
+                                );
+                              },
+                            ),
                             IconButton(
                               tooltip: 'Editar datos de chofer',
                               icon: const Icon(
@@ -1246,6 +1353,7 @@ class _AdminDashboardState extends State<AdminDashboard> {
                               ),
                               onPressed: () => _editarDatosChofer(u),
                             ),
+                          ],
                           IconButton(
                             tooltip: 'Cambiar rol',
                             icon: const Icon(Icons.edit, color: Colors.blue),
@@ -1751,168 +1859,6 @@ class _AdminDashboardState extends State<AdminDashboard> {
   }
 
   // -------------------------------------------------------------------------
-  // Tarifas
-  // -------------------------------------------------------------------------
-
-  Widget _tarifasScreen() {
-    return FutureBuilder<List<Map<String, dynamic>>>(
-      future: _service.getTarifas(),
-      builder: (context, snapshot) {
-        if (snapshot.connectionState == ConnectionState.waiting) {
-          return const Center(child: CircularProgressIndicator());
-        }
-        if (snapshot.hasError) {
-          return Center(
-            child: Text(
-              'Error: ${snapshot.error}\n\nNota: ejecute supabase/create_tarifa_table.sql en el SQL Editor de Supabase para crear la tabla de tarifas.',
-            ),
-          );
-        }
-        final tarifas = snapshot.data ?? [];
-        if (tarifas.isEmpty) {
-          return const Center(child: Text('No hay tarifas registradas'));
-        }
-        return ListView.builder(
-          padding: const EdgeInsets.all(16),
-          itemCount: tarifas.length,
-          itemBuilder: (context, i) {
-            final t = tarifas[i];
-            final id = t['id_tarifa'] as int;
-            final tipo = t['tipo'] as String? ?? '';
-            final monto = (t['monto'] as num? ?? 0).toDouble();
-            final descripcion = t['descripcion'] as String? ?? '';
-            final activo = t['activo'] == true;
-            return Card(
-              margin: const EdgeInsets.only(bottom: 12),
-              child: ListTile(
-                leading: CircleAvatar(
-                  child: Text(tipo.isNotEmpty ? tipo[0].toUpperCase() : '?'),
-                ),
-                title: Text(tipo),
-                subtitle: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('Bs. ${monto.toStringAsFixed(2)}'),
-                    if (descripcion.isNotEmpty)
-                      Text(
-                        descripcion,
-                        style: TextStyle(fontSize: 12, color: Colors.grey[600]),
-                      ),
-                  ],
-                ),
-                trailing: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Switch(
-                      value: activo,
-                      onChanged: (val) => _actualizarTarifa(
-                        id,
-                        tipo: tipo,
-                        monto: monto,
-                        descripcion: descripcion,
-                        activo: val,
-                      ),
-                    ),
-                    IconButton(
-                      icon: const Icon(Icons.edit, color: Colors.blue),
-                      tooltip: 'Editar monto',
-                      onPressed: () =>
-                          _editarTarifa(id, tipo, monto, descripcion),
-                    ),
-                  ],
-                ),
-              ),
-            );
-          },
-        );
-      },
-    );
-  }
-
-  Future<void> _editarTarifa(
-    int id,
-    String tipo,
-    double monto,
-    String descripcion,
-  ) async {
-    final montoCtrl = TextEditingController(text: monto.toStringAsFixed(2));
-    final tipoCtrl = TextEditingController(text: tipo);
-    final descCtrl = TextEditingController(text: descripcion);
-    await showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Editar tarifa'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: tipoCtrl,
-              decoration: const InputDecoration(
-                labelText: 'Tipo',
-                border: OutlineInputBorder(),
-              ),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: montoCtrl,
-              decoration: const InputDecoration(
-                labelText: 'Monto (Bs.)',
-                border: OutlineInputBorder(),
-              ),
-              keyboardType: const TextInputType.numberWithOptions(
-                decimal: true,
-              ),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: descCtrl,
-              decoration: const InputDecoration(
-                labelText: 'Descripción',
-                border: OutlineInputBorder(),
-              ),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancelar'),
-          ),
-          FilledButton(
-            onPressed: () async {
-              final m = double.tryParse(montoCtrl.text);
-              if (m == null || m < 0) return;
-              await _service.actualizarTarifa(
-                idTarifa: id,
-                monto: m,
-                tipo: tipoCtrl.text,
-                descripcion: descCtrl.text,
-              );
-              if (ctx.mounted) Navigator.pop(ctx);
-            },
-            child: const Text('Guardar'),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Future<void> _actualizarTarifa(
-    int id, {
-    required String tipo,
-    required double monto,
-    required String descripcion,
-    required bool activo,
-  }) async {
-    await _service.actualizarTarifa(
-      idTarifa: id,
-      monto: monto,
-      tipo: tipo,
-      descripcion: descripcion,
-      activo: activo,
-    );
-  }
-
   // =========================================================================
   // Botones de acción rápida (responsivo)
   // =========================================================================
@@ -1956,12 +1902,15 @@ class _AdminDashboardState extends State<AdminDashboard> {
     final pantallas = {
       AdminMenu.dashboard: _dashboardScreen(context),
       AdminMenu.lineas: _lineasScreen(),
+      AdminMenu.modelosVehiculos: const ModelosVehiculosScreen(),
+      AdminMenu.catalogoVehiculos: const CatalogoVehiculosScreen(),
+      AdminMenu.historialVehiculos: const HistorialVehiculosScreen(),
       AdminMenu.rutasAlternas: RutaHistorialScreen(),
       AdminMenu.usuarios: _usuariosScreen(),
       AdminMenu.historiales: _historialesScreen(),
       AdminMenu.reportes: _reportesScreen(),
       AdminMenu.avisos: _avisosScreen(),
-      AdminMenu.tarifas: _tarifasScreen(),
+      AdminMenu.tarifas: const TarifasScreen(),
     };
 
     return Scaffold(
@@ -2024,10 +1973,28 @@ class _AdminDashboardState extends State<AdminDashboard> {
             'Línea',
           ),
           _menuItem(
+            AdminMenu.modelosVehiculos,
+            Icons.directions_bus_outlined,
+            Icons.directions_bus,
+            'Modelos de vehículos',
+          ),
+          _menuItem(
+            AdminMenu.catalogoVehiculos,
+            Icons.category_outlined,
+            Icons.category,
+            'Catálogo de vehículos',
+          ),
+          _menuItem(
+            AdminMenu.historialVehiculos,
+            Icons.history_toggle_off_outlined,
+            Icons.history_toggle_off,
+            'Historial de vehículos',
+          ),
+          _menuItem(
             AdminMenu.rutasAlternas,
-            Icons.directions_outlined,
-            Icons.directions,
-            'Historial de rutas',
+            Icons.alt_route_outlined,
+            Icons.alt_route,
+            'Rutas Alternas',
           ),
           _menuItem(
             AdminMenu.usuarios,

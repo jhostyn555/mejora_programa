@@ -8,7 +8,8 @@ const zoomInicialMapaRuta = 14.5;
 const _centroPorDefecto = latlng.LatLng(-17.3988354, -66.1626903);
 const colorIdaRuta = Color(0xFF1565C0);
 const colorVueltaRuta = Color(0xFFFF8F00);
-const colorCirculoRuta = Color(0xFF4CAF50);
+const colorCirculoRuta = Colors.white;
+const colorBordeCirculoRuta = Color(0xFF1565C0);
 const colorDestinoRuta = Color(0xFFE53935);
 
 typedef _PuntoMapa = ({latlng.LatLng posicion, RutaPuntoTipo tipo});
@@ -96,25 +97,25 @@ TrufiMarker _marcadorCirculo({required int indice, required _PuntoMapa punto}) {
     id: 'ruta-punto-$indice',
     position: punto.posicion,
     widget: Container(
-      width: 24,
-      height: 24,
+      width: 12,
+      height: 12,
       decoration: BoxDecoration(
         color: colorCirculoRuta,
         shape: BoxShape.circle,
-        border: Border.all(color: Colors.white, width: 3),
+        border: Border.all(color: colorBordeCirculoRuta, width: 2),
         boxShadow: const [
           BoxShadow(
-            color: Color(0x4D000000),
-            blurRadius: 4,
-            offset: Offset(0, 2),
+            color: Color(0x33000000),
+            blurRadius: 3,
+            offset: Offset(0, 1),
           ),
         ],
       ),
     ),
-    size: const Size(24, 24),
+    size: const Size(12, 12),
     allowOverlap: true,
     layerLevel: 5,
-    imageCacheKey: 'ruta_marcador_circulo_v1',
+    imageCacheKey: 'ruta_marcador_circulo_v2',
   );
 }
 

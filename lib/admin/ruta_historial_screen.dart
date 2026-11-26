@@ -15,6 +15,8 @@ abstract interface class RutaHistorialDataSource {
 
   Future<List<Map<String, dynamic>>> getPuntosRuta(int idRuta);
 
+  Future<List<ParadaInput>> getParadasLinea(int idLinea);
+
   Future<void> updateRutaConPuntos({
     required int idRuta,
     required RutaHistorial ruta,
@@ -38,6 +40,10 @@ class AdminRutaHistorialDataSource implements RutaHistorialDataSource {
   @override
   Future<List<Map<String, dynamic>>> getPuntosRuta(int idRuta) =>
       _service.getPuntosRuta(idRuta);
+
+  @override
+  Future<List<ParadaInput>> getParadasLinea(int idLinea) =>
+      _service.getParadas(idLinea);
 
   @override
   Future<void> updateRutaConPuntos({
@@ -109,7 +115,7 @@ class _RutaHistorialScreenState extends State<RutaHistorialScreen> {
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        _error = 'No se pudo cargar el historial de rutas: $e';
+        _error = 'No se pudieron cargar las rutas alternas: $e';
         _cargando = false;
       });
     }
@@ -124,7 +130,7 @@ class _RutaHistorialScreenState extends State<RutaHistorialScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Historial de rutas'),
+        title: const Text('Rutas Alternas'),
         actions: [
           IconButton(
             icon: const Icon(Icons.refresh),
@@ -319,12 +325,39 @@ class _RutaHistorialScreenState extends State<RutaHistorialScreen> {
     }
     if (!mounted) return;
 
+    List<ParadaInput> paradasPrograma;
+    try {
+      paradasPrograma = await widget.source.getParadasLinea(linea.idLinea);
+    } catch (e) {
+      _mensaje('No se pudieron cargar las paradas del programa: $e');
+      return;
+    }
+    if (!mounted) return;
+
     late final RutaFormDatos datos;
     try {
-      datos = RutaFormDatos.fromRutaLinea(puntos);
+      final guardadas = RutaFormDatos.fromRutaLinea(puntos);
+      datos = guardadas.copyWith(
+        paradas: combinarParadasRutaConPrograma(
+          paradasRuta: guardadas.paradas,
+          paradasPrograma: paradasPrograma,
+        ),
+      );
     } catch (_) {
-      _mensaje('El trazado guardado de la ruta no es válido.');
-      return;
+      try {
+        datos = RutaFormDatos.fromParadasPrograma(
+          paradas: paradasPrograma,
+          origenNombre: linea.origenNombre,
+          destinoNombre: linea.destinoNombre,
+          latitudOrigen: linea.latitudOrigen,
+          longitudOrigen: linea.longitudOrigen,
+          latitudDestino: linea.latitudDestino,
+          longitudDestino: linea.longitudDestino,
+        );
+      } catch (e) {
+        _mensaje('El trazado guardado de la ruta no es válido: $e');
+        return;
+      }
     }
 
     final data = await LineaRutaFormDialog.show(

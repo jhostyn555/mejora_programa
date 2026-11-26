@@ -72,9 +72,9 @@ void main() {
       expect(
         datos.layer.markers.map((marcador) => marcador.imageCacheKey).toList(),
         [
-          'ruta_marcador_circulo_v1',
-          'ruta_marcador_circulo_v1',
-          'ruta_marcador_circulo_v1',
+          'ruta_marcador_circulo_v2',
+          'ruta_marcador_circulo_v2',
+          'ruta_marcador_circulo_v2',
           'ruta_marcador_destino_v1',
         ],
       );
@@ -126,18 +126,26 @@ void main() {
       ]);
     });
 
-    test(' usa círculos verdes en ida y pin rojo en el destino', () {
+    test(' usa círculos blancos pequeños en ida y pin rojo en el destino', () {
       final datos = construirDatosMapaRuta(preview());
       final marcadores = datos.layer.markers;
 
-      final circuloOrigen =
-          (marcadores[0].widget as Container).decoration as BoxDecoration;
-      final circuloParada =
-          (marcadores[1].widget as Container).decoration as BoxDecoration;
-      expect(circuloOrigen.shape, BoxShape.circle);
-      expect(circuloOrigen.color, const Color(0xFF4CAF50));
-      expect(circuloParada.shape, BoxShape.circle);
-      expect(circuloParada.color, const Color(0xFF4CAF50));
+      final circuloOrigen = marcadores[0].widget as Container;
+      final circuloParada = marcadores[1].widget as Container;
+      final decoracionOrigen = circuloOrigen.decoration as BoxDecoration;
+      final decoracionParada = circuloParada.decoration as BoxDecoration;
+      expect(decoracionOrigen.shape, BoxShape.circle);
+      expect(decoracionOrigen.color, Colors.white);
+      expect(
+        circuloOrigen.constraints,
+        const BoxConstraints.tightFor(width: 12, height: 12),
+      );
+      expect(decoracionParada.shape, BoxShape.circle);
+      expect(decoracionParada.color, Colors.white);
+      expect(
+        circuloParada.constraints,
+        const BoxConstraints.tightFor(width: 12, height: 12),
+      );
 
       final destino = marcadores.last.widget as Icon;
       expect(destino.icon, Icons.place_rounded);

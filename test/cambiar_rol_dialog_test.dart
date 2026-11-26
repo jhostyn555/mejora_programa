@@ -60,6 +60,21 @@ void main() {
     });
   });
 
+  test('mensajeErrorCambioRol muestra el motivo permitido', () {
+    expect(
+      mensajeErrorCambioRol(StateError('La línea 117 no está activa')),
+      'La línea 117 no está activa',
+    );
+    expect(
+      mensajeErrorCambioRol(StateError('El rol requiere una línea')),
+      'Debe seleccionar una línea activa para chofer o control.',
+    );
+    expect(
+      mensajeErrorCambioRol(StateError('fallo desconocido')),
+      'No se pudo cambiar el rol. Revisa los datos e inténtalo otra vez.',
+    );
+  });
+
   test('rolRequiereLinea solo aplica a chofer y control', () {
     expect(rolRequiereLinea(AppRole.cliente), isFalse);
     expect(rolRequiereLinea(AppRole.admin), isFalse);

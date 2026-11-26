@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../admin/catalogo_vehiculo.dart';
 import 'driver_service.dart';
 
 String driverError(Object error) {
@@ -12,6 +13,26 @@ String driverError(Object error) {
   }
   if (error is StateError) return error.message;
   return 'No se pudo completar la operación. Revisa tu conexión e inténtalo otra vez.';
+}
+
+int? _enteroDriver(Object? valor) {
+  if (valor is int) return valor;
+  if (valor is num) return valor.toInt();
+  if (valor is String) return int.tryParse(valor.trim());
+  return null;
+}
+
+CatalogoVehiculos catalogoDesdeDatosDriver(Object? valor) {
+  if (valor is CatalogoVehiculos) return valor;
+  if (valor is! Map) {
+    return const CatalogoVehiculos(tipos: [], marcas: [], modelos: []);
+  }
+  final mapa = Map<String, dynamic>.from(valor);
+  return catalogoVehiculosDesdeRespuesta(
+    tipos: (mapa['tipos'] as List?) ?? const [],
+    marcas: (mapa['marcas'] as List?) ?? const [],
+    modelos: (mapa['modelos'] as List?) ?? const [],
+  );
 }
 
 class DriverPanel extends StatefulWidget {
@@ -487,7 +508,13 @@ class _VehicleFormState extends State<_VehicleForm> {
   late final _seats = TextEditingController(
     text: _vehicle['asientos_totales']?.toString(),
   );
+  late final CatalogoVehiculos _catalogo = catalogoDesdeDatosDriver(
+    widget.data['catalogo'],
+  );
   late String? _type = _vehicle['tipo_vehiculo'] as String?;
+  late int? _idTipo = _enteroDriver(_vehicle['id_tipo_vehiculo']);
+  late int? _idMarca = _enteroDriver(_vehicle['id_marca_vehiculo']);
+  late int? _idModelo = _enteroDriver(_vehicle['id_modelo_vehiculo']);
   late final _lines = (widget.data['lines'] as List)
       .cast<Map<String, dynamic>>();
   late int? _line = _lines.any((l) => l['id_linea'] == _vehicle['id_linea'])
@@ -505,6 +532,24 @@ class _VehicleFormState extends State<_VehicleForm> {
     super.dispose();
   }
 
+  List<MarcaVehiculoCatalogo> get _marcas =>
+      marcasActivasPorTipo(_catalogo.marcas, _idTipo);
+
+  List<ModeloVehiculoCatalogo> get _modelos => modelosActivosPorTipoMarca(
+    _catalogo.modelos,
+    _idTipo,
+    _idMarca,
+  );
+
+  int? _idTipoPara(String? nombre) {
+    if (nombre == null) return null;
+    final normalizado = nombre.trim().toLowerCase();
+    for (final tipo in tiposActivos(_catalogo.tipos)) {
+      if (tipo.nombre.trim().toLowerCase() == normalizado) return tipo.id;
+    }
+    return null;
+  }
+
   Future<void> _save() async {
     if (!_form.currentState!.validate()) return;
     setState(() {
@@ -519,6 +564,9 @@ class _VehicleFormState extends State<_VehicleForm> {
         description: _description.text,
         seats: int.parse(_seats.text.trim()),
         lineId: _line!,
+        idTipo: _idTipo,
+        idMarca: _idMarca,
+        idModelo: _idModelo,
       );
       if (mounted) Navigator.pop(context, true);
     } catch (e) {
@@ -547,6 +595,7 @@ class _VehicleFormState extends State<_VehicleForm> {
                 ),
                 const SizedBox(height: 20),
                 TextFormField(
+                  key: const Key('driver-licencia'),
                   controller: _license,
                   enabled: !_saving,
                   maxLength: 50,
@@ -563,6 +612,7 @@ class _VehicleFormState extends State<_VehicleForm> {
                 ),
                 const SizedBox(height: 12),
                 TextFormField(
+                  key: const Key('driver-placa'),
                   controller: _plate,
                   enabled: !_saving,
                   maxLength: 20,
@@ -577,6 +627,7 @@ class _VehicleFormState extends State<_VehicleForm> {
                 ),
                 const SizedBox(height: 12),
                 DropdownButtonFormField<String>(
+                  key: const Key('driver-tipo'),
                   initialValue: _type,
                   isExpanded: true,
                   decoration: const InputDecoration(
@@ -589,12 +640,65 @@ class _VehicleFormState extends State<_VehicleForm> {
                             DropdownMenuItem(value: type, child: Text(type)),
                       )
                       .toList(),
-                  onChanged: _saving ? null : (v) => setState(() => _type = v),
+                  onChanged: _saving
+                      ? null
+                      : (v) => setState(() {
+                          _type = v;
+                          _idTipo = _idTipoPara(v);
+                          _idMarca = null;
+                          _idModelo = null;
+                        }),
                   validator: (v) =>
                       v == null ? 'Selecciona el tipo de vehículo' : null,
                 ),
+                const SizedBox(height: 12),
+                DropdownButtonFormField<int>(
+                  key: const Key('driver-marca'),
+                  initialValue: _idMarca,
+                  isExpanded: true,
+                  decoration: const InputDecoration(
+                    labelText: 'Marca del vehículo',
+                    border: OutlineInputBorder(),
+                  ),
+                  items: _marcas
+                      .map(
+                        (marca) => DropdownMenuItem<int>(
+                          value: marca.id,
+                          child: Text(marca.nombre),
+                        ),
+                      )
+                      .toList(),
+                  onChanged: _saving
+                      ? null
+                      : (v) => setState(() {
+                          _idMarca = v;
+                          _idModelo = null;
+                        }),
+                ),
+                const SizedBox(height: 12),
+                DropdownButtonFormField<int>(
+                  key: const Key('driver-modelo'),
+                  initialValue: _idModelo,
+                  isExpanded: true,
+                  decoration: const InputDecoration(
+                    labelText: 'Modelo del vehículo',
+                    border: OutlineInputBorder(),
+                  ),
+                  items: _modelos
+                      .map(
+                        (modelo) => DropdownMenuItem<int>(
+                          value: modelo.id,
+                          child: Text(modelo.nombre),
+                        ),
+                      )
+                      .toList(),
+                  onChanged: _saving
+                      ? null
+                      : (v) => setState(() => _idModelo = v),
+                ),
                 const SizedBox(height: 20),
                 DropdownButtonFormField<int>(
+                  key: const Key('driver-linea'),
                   initialValue: _line,
                   isExpanded: true,
                   decoration: const InputDecoration(
@@ -622,6 +726,7 @@ class _VehicleFormState extends State<_VehicleForm> {
                   ),
                 const SizedBox(height: 20),
                 TextFormField(
+                  key: const Key('driver-descripcion'),
                   controller: _description,
                   enabled: !_saving,
                   maxLength: 500,
@@ -639,6 +744,7 @@ class _VehicleFormState extends State<_VehicleForm> {
                 ),
                 const SizedBox(height: 12),
                 TextFormField(
+                  key: const Key('driver-asientos'),
                   controller: _seats,
                   enabled: !_saving,
                   keyboardType: TextInputType.number,

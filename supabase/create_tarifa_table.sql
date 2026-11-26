@@ -13,12 +13,12 @@ create table if not exists public.tarifa (
 
 alter table public.tarifa enable row level security;
 
--- Lectura: cualquiera autenticado puede ver tarifas activas
+drop policy if exists "tarifa select active" on public.tarifa;
 create policy "tarifa select active"
   on public.tarifa for select to authenticated
   using (activo = true);
 
--- Escritura: solo administrador
+drop policy if exists "tarifa write admin" on public.tarifa;
 create policy "tarifa write admin"
   on public.tarifa for all to authenticated
   using (public.is_admin())
@@ -26,6 +26,30 @@ create policy "tarifa write admin"
 
 grant select, insert, update, delete on public.tarifa to authenticated;
 grant usage, select on sequence public.tarifa_id_tarifa_seq to authenticated;
+revoke trigger, references, truncate on public.tarifa from anon, authenticated;
+
+create or replace function public.tg_tarifa_audit()
+returns trigger
+language plpgsql
+set search_path = ''
+as $$
+begin
+  new.updated_at := now();
+  new.updated_by := auth.uid();
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_tarifa_audit on public.tarifa;
+create trigger trg_tarifa_audit
+  before insert or update on public.tarifa
+  for each row execute function public.tg_tarifa_audit();
+
+revoke all on function public.tg_tarifa_audit() from public, anon, authenticated;
+
+alter table public.tarifa drop constraint if exists tarifa_monto_no_negativo;
+alter table public.tarifa
+  add constraint tarifa_monto_no_negativo check (monto >= 0);
 
 -- Tarifa por defecto
 insert into public.tarifa (tipo, monto, descripcion, activo)

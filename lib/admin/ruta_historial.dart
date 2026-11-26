@@ -50,12 +50,24 @@ class RutaHistorial {
 class LineaConRutasHistorial {
   final int idLinea;
   final String nombreLinea;
+  final String origenNombre;
+  final String destinoNombre;
+  final double? latitudOrigen;
+  final double? longitudOrigen;
+  final double? latitudDestino;
+  final double? longitudDestino;
   final List<RutaHistorial> rutas;
 
   const LineaConRutasHistorial({
     required this.idLinea,
     required this.nombreLinea,
     required this.rutas,
+    this.origenNombre = '',
+    this.destinoNombre = '',
+    this.latitudOrigen,
+    this.longitudOrigen,
+    this.latitudDestino,
+    this.longitudDestino,
   });
 
   List<RutaHistorial> get alternas =>
@@ -82,10 +94,12 @@ List<LineaConRutasHistorial> agruparLineasConRutasAlternas({
   required List<Map<String, dynamic>> rutas,
 }) {
   final nombresPorLinea = <int, String>{};
+  final datosPorLinea = <int, Map<String, dynamic>>{};
   for (final fila in lineas) {
     final id = (fila['id_linea'] as num?)?.toInt();
     if (id == null) continue;
     nombresPorLinea[id] = (fila['nombre_linea'] as String?)?.trim() ?? '';
+    datosPorLinea[id] = fila;
   }
 
   final rutasPorLinea = <int, List<RutaHistorial>>{};
@@ -93,20 +107,29 @@ List<LineaConRutasHistorial> agruparLineasConRutasAlternas({
     final idLinea = (fila['id_linea'] as num?)?.toInt();
     final nombreLinea = nombresPorLinea[idLinea];
     if (idLinea == null || nombreLinea == null) continue;
-    rutasPorLinea.putIfAbsent(idLinea, () => []).add(
-      RutaHistorial.fromRow(fila, nombreLinea: nombreLinea),
-    );
+    rutasPorLinea
+        .putIfAbsent(idLinea, () => [])
+        .add(RutaHistorial.fromRow(fila, nombreLinea: nombreLinea));
   }
+
+  double? numero(Object? value) => (value as num?)?.toDouble();
 
   final resultado = <LineaConRutasHistorial>[];
   for (final entry in rutasPorLinea.entries) {
     final rutasOrdenadas = List<RutaHistorial>.from(entry.value)
       ..sort((a, b) => a.tipo.index.compareTo(b.tipo.index));
     if (!rutasOrdenadas.any((r) => r.tipo == TipoRutaAdmin.alterna)) continue;
+    final datos = datosPorLinea[entry.key] ?? const <String, dynamic>{};
     resultado.add(
       LineaConRutasHistorial(
         idLinea: entry.key,
         nombreLinea: nombresPorLinea[entry.key] ?? '',
+        origenNombre: (datos['origen_nombre'] as String?) ?? '',
+        destinoNombre: (datos['destino_nombre'] as String?) ?? '',
+        latitudOrigen: numero(datos['latitud_origen']),
+        longitudOrigen: numero(datos['longitud_origen']),
+        latitudDestino: numero(datos['latitud_destino']),
+        longitudDestino: numero(datos['longitud_destino']),
         rutas: List<RutaHistorial>.unmodifiable(rutasOrdenadas),
       ),
     );

@@ -25,14 +25,10 @@ class RutaFormDatos {
   });
 
   factory RutaFormDatos.fromRutaLinea(List<Map<String, dynamic>> filas) {
-    final ida = filas
-        .where((f) => f['sentido'] == 'ida')
-        .toList()
-        ..sort((a, b) => (a['orden'] as num).compareTo(b['orden'] as num));
-    final vuelta = filas
-        .where((f) => f['sentido'] == 'vuelta')
-        .toList()
-        ..sort((a, b) => (a['orden'] as num).compareTo(b['orden'] as num));
+    final ida = filas.where((f) => f['sentido'] == 'ida').toList()
+      ..sort((a, b) => (a['orden'] as num).compareTo(b['orden'] as num));
+    final vuelta = filas.where((f) => f['sentido'] == 'vuelta').toList()
+      ..sort((a, b) => (a['orden'] as num).compareTo(b['orden'] as num));
     final base = ida.isEmpty ? vuelta : ida;
 
     Map<String, dynamic> punto(String tipo) {
@@ -84,4 +80,65 @@ class RutaFormDatos {
           .toList(growable: false),
     );
   }
+
+  factory RutaFormDatos.fromParadasPrograma({
+    required List<ParadaInput> paradas,
+    required String origenNombre,
+    required String destinoNombre,
+    required double? latitudOrigen,
+    required double? longitudOrigen,
+    required double? latitudDestino,
+    required double? longitudDestino,
+  }) {
+    if (paradas.isEmpty) {
+      throw StateError('El programa no tiene paradas para esta línea');
+    }
+    if (origenNombre.trim().isEmpty ||
+        destinoNombre.trim().isEmpty ||
+        latitudOrigen == null ||
+        longitudOrigen == null ||
+        latitudDestino == null ||
+        longitudDestino == null) {
+      throw StateError('La línea no tiene origen y destino configurados');
+    }
+    return RutaFormDatos(
+      origenNombre: origenNombre,
+      destinoNombre: destinoNombre,
+      latitudOrigen: latitudOrigen,
+      longitudOrigen: longitudOrigen,
+      latitudDestino: latitudDestino,
+      longitudDestino: longitudDestino,
+      paradas: List.unmodifiable(paradas),
+    );
+  }
+
+  RutaFormDatos copyWith({List<ParadaInput>? paradas}) {
+    return RutaFormDatos(
+      origenNombre: origenNombre,
+      destinoNombre: destinoNombre,
+      latitudOrigen: latitudOrigen,
+      longitudOrigen: longitudOrigen,
+      latitudDestino: latitudDestino,
+      longitudDestino: longitudDestino,
+      puntosControl: puntosControl,
+      paradas: paradas ?? this.paradas,
+      puntosCrudos: puntosCrudos,
+    );
+  }
+}
+
+List<ParadaInput> combinarParadasRutaConPrograma({
+  required List<ParadaInput> paradasRuta,
+  required List<ParadaInput> paradasPrograma,
+}) {
+  final vistas = <String>{};
+  final resultado = <ParadaInput>[];
+  for (final parada in [...paradasPrograma, ...paradasRuta]) {
+    final clave =
+        '${parada.nombre.trim().toLowerCase()}|'
+        '${parada.latitud.toStringAsFixed(6)}|'
+        '${parada.longitud.toStringAsFixed(6)}';
+    if (vistas.add(clave)) resultado.add(parada);
+  }
+  return List<ParadaInput>.unmodifiable(resultado);
 }

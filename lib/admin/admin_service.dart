@@ -1,6 +1,8 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../auth/auth_service.dart';
+import 'catalogo_vehiculo.dart';
+import 'dashboard_stats.dart';
 import 'editar_chofer_datos.dart';
 import 'historial_cambio_rol.dart';
 import 'linea_dropdown_item.dart';
@@ -10,6 +12,8 @@ import 'ruta_alterna_store.dart';
 import 'ruta_historial.dart';
 import 'ruta_preview.dart';
 import 'usuarios_por_linea.dart';
+import 'usuarios_por_rol.dart';
+import 'vehiculo_historial.dart';
 
 Future<T> ejecutarConReversion<T>({
   required Future<T> Function() ejecutar,
@@ -60,16 +64,41 @@ class AdminService {
 
   /// Estadísticas para el Dashboard del administrador.
   Future<Map<String, int>> getDashboardStats() async {
-    final lineas = await _client.from('linea').select('id_linea');
-    final choferes = await _client.from('chofer').select('id_chofer');
-    final controls = await _client.from('control').select('id_control');
-    final vehiculos = await _client.from('vehiculo').select('id_vehiculo');
+    final resultados = await Future.wait<dynamic>([
+      _client.from('linea').select('id_linea'),
+      _client.from('profiles').select('id, role'),
+      _client.from('persona').select('id_persona, id_usuario'),
+      _client.from('chofer').select('id_chofer, id_persona'),
+      _client.from('vehiculo').select('id_vehiculo, id_chofer'),
+    ]);
+
+    List<Map<String, dynamic>> filas(dynamic valor) => (valor as List)
+        .map((fila) => Map<String, dynamic>.from(fila as Map))
+        .toList();
+
+    final lineas = filas(resultados[0]);
+    final perfiles = filas(resultados[1]);
+    final personas = filas(resultados[2]);
+    final choferes = filas(resultados[3]);
+    final vehiculos = filas(resultados[4]);
+
+    final porRol = contarUsuariosPorRol(perfiles);
+    final totalUsuarios = porRol.values.fold<int>(0, (total, n) => total + n);
+    final vehiculosChoferes = contarVehiculosDeChoferes(
+      perfiles: perfiles,
+      personas: personas,
+      choferes: choferes,
+      vehiculos: vehiculos,
+    );
 
     return {
       'lineas': lineas.length,
-      'choferes': choferes.length,
-      'controles': controls.length,
-      'vehiculos': vehiculos.length,
+      'clientes': porRol['cliente'] ?? 0,
+      'choferes': porRol['chofer'] ?? 0,
+      'controles': porRol['control'] ?? 0,
+      'admins': porRol['admin'] ?? 0,
+      'total_usuarios': totalUsuarios,
+      'vehiculos': vehiculosChoferes,
     };
   }
 
@@ -272,16 +301,21 @@ class AdminService {
         .from('vehiculo')
         .select(
           'id_vehiculo, placa, id_linea, activo, tipo_vehiculo, '
-          'descripcion, asientos_totales, asientos_ocupados',
+          'descripcion, asientos_totales, asientos_ocupados, '
+          'id_tipo_vehiculo, id_marca_vehiculo, id_modelo_vehiculo',
         )
         .eq('id_chofer', idChofer)
         .order('id_vehiculo');
-    final lineas = await getLineasParaDropdown(soloActivas: true);
+    final resultados = await Future.wait<dynamic>([
+      getLineasParaDropdown(soloActivas: true),
+      getCatalogoVehiculos(),
+    ]);
 
     return datosChoferDesdeRespuesta(
       chofer: Map<String, dynamic>.from(choferes.first as Map),
       vehiculos: vehiculos,
-      lineas: lineas,
+      lineas: resultados[0] as List<dynamic>,
+      catalogo: resultados[1] as CatalogoVehiculos,
     );
   }
 
@@ -297,6 +331,9 @@ class AdminService {
       description: datos.descripcion,
       seats: datos.asientos,
       lineId: datos.idLinea,
+      idTipo: datos.idTipo,
+      idMarca: datos.idMarca,
+      idModelo: datos.idModelo,
     );
   }
 
@@ -1284,39 +1321,27 @@ class AdminService {
   // Gráficos estadísticos para el Dashboard
   // ===========================================================================
 
-  /// Líneas con la cantidad de choferes asignados (para gráfico de torta).
+  /// Distribución de choferes por línea (para gráfico de torta).
   Future<List<Map<String, dynamic>>> lineasConMasChoferes() async {
-    final lineas = await _client.from('linea').select('id_linea, nombre_linea');
-    final resultado = <Map<String, dynamic>>[];
+    final resultados = await Future.wait<dynamic>([
+      _client.from('profiles').select('id, role'),
+      _client.from('persona').select('id_persona, id_usuario'),
+      _client.from('chofer').select('id_chofer, id_persona'),
+      _client.from('vehiculo').select('id_chofer, id_linea'),
+      _client.from('linea').select('id_linea, nombre_linea'),
+    ]);
 
-    for (final l in lineas) {
-      final idLinea = l['id_linea'] as int;
+    List<Map<String, dynamic>> filas(dynamic valor) => (valor as List)
+        .map((fila) => Map<String, dynamic>.from(fila as Map))
+        .toList();
 
-      final vehiculos = await _client
-          .from('vehiculo')
-          .select('id_chofer')
-          .eq('id_linea', idLinea)
-          .not('id_chofer', 'is', null);
-
-      final choferIds = vehiculos
-          .map((v) => v['id_chofer'])
-          .whereType<int>()
-          .toSet();
-
-      if (choferIds.isNotEmpty) {
-        resultado.add({
-          'nombre_linea': l['nombre_linea'] as String? ?? 'Línea $idLinea',
-          'cantidad_choferes': choferIds.length,
-        });
-      }
-    }
-
-    resultado.sort(
-      (a, b) => (b['cantidad_choferes'] as int).compareTo(
-        a['cantidad_choferes'] as int,
-      ),
+    return distribucionChoferesPorLinea(
+      perfiles: filas(resultados[0]),
+      personas: filas(resultados[1]),
+      choferes: filas(resultados[2]),
+      vehiculos: filas(resultados[3]),
+      lineas: filas(resultados[4]),
     );
-    return resultado.take(5).toList();
   }
 
   /// Lista de líneas para el DropdownButton del dashboard.
@@ -1648,5 +1673,258 @@ class AdminService {
 
   Future<void> eliminarTarifa(int idTarifa) async {
     await _client.from('tarifa').delete().eq('id_tarifa', idTarifa);
+  }
+
+  // ===========================================================================
+  // Catálogo de vehículos
+  // ===========================================================================
+
+  Future<CatalogoVehiculos> getCatalogoVehiculos() async {
+    final resultados = await Future.wait<dynamic>([
+      _client
+          .from('tipo_vehiculo')
+          .select('id_tipo_vehiculo, nombre, activo')
+          .order('nombre'),
+      _client
+          .from('marca_vehiculo')
+          .select('id_marca_vehiculo, id_tipo_vehiculo, nombre, activo')
+          .order('nombre'),
+      _client
+          .from('modelo_vehiculo')
+          .select(
+            'id_modelo, id_tipo_vehiculo, id_marca_vehiculo, nombre, activo',
+          )
+          .order('nombre'),
+    ]);
+
+    return catalogoVehiculosDesdeRespuesta(
+      tipos: resultados[0] as List<dynamic>,
+      marcas: resultados[1] as List<dynamic>,
+      modelos: resultados[2] as List<dynamic>,
+    );
+  }
+
+  Future<void> crearTipoVehiculo(String nombre) async {
+    await _client.from('tipo_vehiculo').insert({
+      'nombre': nombre.trim(),
+      'activo': true,
+      'updated_at': DateTime.now().toUtc().toIso8601String(),
+    });
+  }
+
+  Future<void> crearMarcaVehiculo({
+    required int idTipo,
+    required String nombre,
+  }) async {
+    await _client.from('marca_vehiculo').insert({
+      'id_tipo_vehiculo': idTipo,
+      'nombre': nombre.trim(),
+      'activo': true,
+      'updated_at': DateTime.now().toUtc().toIso8601String(),
+    });
+  }
+
+  Future<void> crearModeloVehiculoCatalogo({
+    required int idTipo,
+    required int idMarca,
+    required String nombre,
+  }) async {
+    await _client.from('modelo_vehiculo').insert({
+      'id_tipo_vehiculo': idTipo,
+      'id_marca_vehiculo': idMarca,
+      'nombre': nombre.trim(),
+      'activo': true,
+      'updated_at': DateTime.now().toUtc().toIso8601String(),
+    });
+  }
+
+  Future<List<VehiculoRegistroHistorial>> getHistorialVehiculos() async {
+    final resultados = await Future.wait<dynamic>([
+      _client.from('profiles').select('id, role'),
+      _client.from('persona').select('id_persona, id_usuario, nombre'),
+      _client.from('chofer').select('id_chofer, id_persona'),
+      _client
+          .from('vehiculo')
+          .select(
+            'id_vehiculo, placa, tipo_vehiculo, created_at, updated_at, '
+            'id_chofer, id_tipo_vehiculo, id_marca_vehiculo, id_modelo_vehiculo',
+          ),
+      _client.from('tipo_vehiculo').select('id_tipo_vehiculo, nombre'),
+      _client.from('marca_vehiculo').select('id_marca_vehiculo, nombre'),
+      _client.from('modelo_vehiculo').select('id_modelo, nombre'),
+    ]);
+
+    List<Map<String, dynamic>> filas(dynamic valor) => (valor as List)
+        .map((fila) => Map<String, dynamic>.from(fila as Map))
+        .toList();
+
+    final perfiles = filas(resultados[0]);
+    final personas = filas(resultados[1]);
+    final choferes = filas(resultados[2]);
+    final vehiculos = filas(resultados[3]);
+
+    final idsVehiculos = idsVehiculosChoferes(
+      perfiles: perfiles,
+      personas: personas,
+      choferes: choferes,
+      vehiculos: vehiculos,
+    );
+
+    return vehiculosHistorialDesdeVehiculos(
+      idsVehiculos: idsVehiculos,
+      vehiculos: vehiculos,
+      personas: personas,
+      choferes: choferes,
+      tipos: filas(resultados[4]),
+      marcas: filas(resultados[5]),
+      modelos: filas(resultados[6]),
+    );
+  }
+
+  Future<Set<int>> getIdsVehiculosConViajes() async {
+    final res = await _client
+        .from('historial_vehiculo_viaje')
+        .select('id_vehiculo');
+
+    final ids = <int>{};
+    for (final fila in res) {
+      final valor = fila['id_vehiculo'];
+      if (valor is int) {
+        ids.add(valor);
+      } else if (valor is num) {
+        ids.add(valor.toInt());
+      } else if (valor is String) {
+        final id = int.tryParse(valor.trim());
+        if (id != null) ids.add(id);
+      }
+    }
+    return ids;
+  }
+
+  Future<List<ViajeHistorialVehiculo>> getViajesVehiculo(int idVehiculo) async {
+    final res = await _client
+        .from('historial_vehiculo_viaje')
+        .select(
+          'fecha_inicio, fecha_fin, observacion_tiempo, cantidad_pasajeros',
+        )
+        .eq('id_vehiculo', idVehiculo)
+        .order('fecha_inicio', ascending: false)
+        .limit(50);
+
+    return viajesHistorialDesdeFilas(res);
+  }
+
+  // ===========================================================================
+  // Modelos de vehículo — compatibilidad con el CRUD simple
+  // ===========================================================================
+
+  Future<int> _idTipoVehiculoPorDefecto() async {
+    final tipos = await _client
+        .from('tipo_vehiculo')
+        .select('id_tipo_vehiculo')
+        .eq('activo', true)
+        .order('nombre')
+        .limit(1);
+    if (tipos.isEmpty) {
+      throw StateError('No hay tipos de vehículo activos en el catálogo.');
+    }
+    return (tipos.first['id_tipo_vehiculo'] as num).toInt();
+  }
+
+  Future<int> _obtenerOCrearMarca({
+    required int idTipo,
+    required String nombre,
+  }) async {
+    final texto = nombre.trim();
+    final existentes = await _client
+        .from('marca_vehiculo')
+        .select('id_marca_vehiculo')
+        .eq('id_tipo_vehiculo', idTipo)
+        .eq('nombre', texto)
+        .limit(1);
+    if (existentes.isNotEmpty) {
+      return (existentes.first['id_marca_vehiculo'] as num).toInt();
+    }
+
+    final creada = await _client
+        .from('marca_vehiculo')
+        .insert({
+          'id_tipo_vehiculo': idTipo,
+          'nombre': texto,
+          'activo': true,
+          'updated_at': DateTime.now().toUtc().toIso8601String(),
+        })
+        .select('id_marca_vehiculo')
+        .single();
+    return (creada['id_marca_vehiculo'] as num).toInt();
+  }
+
+  Future<List<Map<String, dynamic>>> getModelosVehiculo() async {
+    final res = await _client
+        .from('modelo_vehiculo')
+        .select(
+          'id_modelo, nombre, activo, updated_at, '
+          'marca_vehiculo!inner(nombre)',
+        )
+        .order('nombre');
+
+    return (res as List).map((e) {
+      final fila = Map<String, dynamic>.from(e as Map);
+      final relacion = fila['marca_vehiculo'];
+      final nombreMarca = relacion is Map
+          ? (relacion['nombre']?.toString().trim() ?? '')
+          : '';
+      return <String, dynamic>{...fila, 'marca': nombreMarca};
+    }).toList();
+  }
+
+  Future<void> crearModeloVehiculo({
+    required String nombre,
+    required String marca,
+  }) async {
+    final idTipo = await _idTipoVehiculoPorDefecto();
+    final idMarca = await _obtenerOCrearMarca(idTipo: idTipo, nombre: marca);
+    await crearModeloVehiculoCatalogo(
+      idTipo: idTipo,
+      idMarca: idMarca,
+      nombre: nombre,
+    );
+  }
+
+  Future<void> actualizarModeloVehiculo({
+    required int idModelo,
+    required String nombre,
+    required String marca,
+    required bool activo,
+  }) async {
+    final idTipo = await _idTipoVehiculoPorDefecto();
+    final idMarca = await _obtenerOCrearMarca(idTipo: idTipo, nombre: marca);
+    await _client
+        .from('modelo_vehiculo')
+        .update({
+          'id_tipo_vehiculo': idTipo,
+          'id_marca_vehiculo': idMarca,
+          'nombre': nombre.trim(),
+          'activo': activo,
+          'updated_at': DateTime.now().toUtc().toIso8601String(),
+        })
+        .eq('id_modelo', idModelo);
+  }
+
+  Future<void> actualizarEstadoModeloVehiculo({
+    required int idModelo,
+    required bool activo,
+  }) async {
+    await _client
+        .from('modelo_vehiculo')
+        .update({
+          'activo': activo,
+          'updated_at': DateTime.now().toUtc().toIso8601String(),
+        })
+        .eq('id_modelo', idModelo);
+  }
+
+  Future<void> eliminarModeloVehiculo(int idModelo) async {
+    await _client.from('modelo_vehiculo').delete().eq('id_modelo', idModelo);
   }
 }

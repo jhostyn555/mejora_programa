@@ -1,8 +1,12 @@
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 import 'package:trufi_core_maps/trufi_core_maps.dart';
 import 'package:trufi_core_utils/trufi_core_utils.dart';
 
 import 'punto_control.dart';
+import 'ruta_mapa_datos.dart';
+import 'ruta_picker_mapa.dart';
+import 'ruta_preview.dart';
 
 /// Par de botones reutilizable para obtener coordenadas de una ubicación.
 ///
@@ -12,12 +16,14 @@ class UbicacionAcciones extends StatelessWidget {
   final String etiqueta;
   final TextEditingController latCtrl;
   final TextEditingController lngCtrl;
+  final RutaPreview? preview;
 
   const UbicacionAcciones({
     super.key,
     required this.etiqueta,
     required this.latCtrl,
     required this.lngCtrl,
+    this.preview,
   });
 
   void _aplicar(double latitud, double longitud) {
@@ -71,18 +77,31 @@ class UbicacionAcciones extends StatelessWidget {
     final lat = parseCoordenada(latCtrl.text);
     final lng = parseCoordenada(lngCtrl.text);
     final inicialValido = esRangoCoordenadas(lat, lng);
+    final datosRuta = preview == null ? null : construirDatosMapaRuta(preview!);
+
+    Widget pagina = ChooseOnMapScreen(
+      configuration: ChooseOnMapConfiguration(
+        title: 'Seleccionar $etiqueta',
+        confirmButtonText: 'Confirmar ubicación',
+        initialLatitude: inicialValido ? lat : null,
+        initialLongitude: inicialValido ? lng : null,
+        initialZoom: datosRuta?.camera.zoom,
+      ),
+    );
+    if (datosRuta != null) {
+      final manager = MapEngineManager.read(context);
+      pagina = ChangeNotifierProvider(
+        create: (_) => crearManagerMapaPicker(
+          manager: manager,
+          layer: datosRuta.layer,
+          camera: datosRuta.camera,
+        ),
+        child: pagina,
+      );
+    }
 
     final resultado = await Navigator.of(context).push<MapLocationResult>(
-      MaterialPageRoute<MapLocationResult>(
-        builder: (_) => ChooseOnMapScreen(
-          configuration: ChooseOnMapConfiguration(
-            title: 'Seleccionar $etiqueta',
-            confirmButtonText: 'Confirmar ubicación',
-            initialLatitude: inicialValido ? lat : null,
-            initialLongitude: inicialValido ? lng : null,
-          ),
-        ),
-      ),
+      MaterialPageRoute<MapLocationResult>(builder: (_) => pagina),
     );
     if (resultado != null && context.mounted) {
       _aplicar(resultado.latitude, resultado.longitude);

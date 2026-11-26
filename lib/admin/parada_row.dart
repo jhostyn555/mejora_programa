@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'ruta_preview.dart';
 import 'ubicacion_acciones.dart';
 
 /// Fila compacta para capturar una parada obligatoria dentro del formulario
@@ -11,6 +12,7 @@ class ParadaRow extends StatelessWidget {
   final TextEditingController lngCtrl;
   final VoidCallback? onRemove;
   final bool puedeEliminar;
+  final RutaPreview? preview;
 
   const ParadaRow({
     super.key,
@@ -20,6 +22,7 @@ class ParadaRow extends StatelessWidget {
     required this.lngCtrl,
     required this.onRemove,
     this.puedeEliminar = true,
+    this.preview,
   });
 
   @override
@@ -46,6 +49,7 @@ class ParadaRow extends StatelessWidget {
                 etiqueta: 'parada $numero',
                 latCtrl: latCtrl,
                 lngCtrl: lngCtrl,
+                preview: preview,
               ),
               IconButton(
                 icon: const Icon(Icons.delete_outline, color: Colors.red),

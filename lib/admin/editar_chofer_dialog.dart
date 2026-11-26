@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'cambiar_rol_dialog.dart';
+import 'catalogo_vehiculo.dart';
 import 'editar_chofer_datos.dart';
 
 Future<bool?> showEditarChoferDialog({
@@ -52,6 +53,9 @@ class _EditarChoferDialogState extends State<EditarChoferDialog> {
   final _asientos = TextEditingController();
   DatosChoferCargados? _datos;
   String? _tipo;
+  int? _idTipoCatalogo;
+  int? _idMarcaCatalogo;
+  int? _idModeloCatalogo;
   int? _linea;
   bool _visibleMapa = false;
   bool _cargando = true;
@@ -89,6 +93,9 @@ class _EditarChoferDialogState extends State<EditarChoferDialog> {
       setState(() {
         _datos = datos;
         _tipo = datos.tipo;
+        _idTipoCatalogo = datos.idTipoCatalogo;
+        _idMarcaCatalogo = datos.idMarcaCatalogo;
+        _idModeloCatalogo = datos.idModeloCatalogo;
         _linea = datos.idLinea;
         _cargando = false;
       });
@@ -116,6 +123,28 @@ class _EditarChoferDialogState extends State<EditarChoferDialog> {
     }
   }
 
+  List<TipoVehiculoCatalogo> get _tiposCatalogo =>
+      tiposActivos(_datos?.catalogo.tipos ?? const []);
+
+  List<MarcaVehiculoCatalogo> get _marcasCatalogo =>
+      marcasActivasPorTipo(_datos?.catalogo.marcas ?? const [], _idTipoCatalogo);
+
+  List<ModeloVehiculoCatalogo> get _modelosCatalogo =>
+      modelosActivosPorTipoMarca(
+        _datos?.catalogo.modelos ?? const [],
+        _idTipoCatalogo,
+        _idMarcaCatalogo,
+      );
+
+  int? _idTipoPara(String? nombre) {
+    if (nombre == null) return null;
+    final normalizado = nombre.trim().toLowerCase();
+    for (final tipo in _tiposCatalogo) {
+      if (tipo.nombre.trim().toLowerCase() == normalizado) return tipo.id;
+    }
+    return null;
+  }
+
   Future<void> _guardar() async {
     if (!_form.currentState!.validate()) return;
     setState(() {
@@ -131,6 +160,9 @@ class _EditarChoferDialogState extends State<EditarChoferDialog> {
           descripcion: _descripcion.text.trim(),
           asientos: int.parse(_asientos.text.trim()),
           idLinea: _linea!,
+          idTipo: _idTipoCatalogo,
+          idMarca: _idMarcaCatalogo,
+          idModelo: _idModeloCatalogo,
         ),
       );
       final guardarVisibilidad = widget.guardarVisibilidadMapa;
@@ -263,8 +295,57 @@ class _EditarChoferDialogState extends State<EditarChoferDialog> {
                             ],
                             onChanged: _guardando
                                 ? null
-                                : (value) => setState(() => _tipo = value),
+                                : (value) => setState(() {
+                                    _tipo = value;
+                                    _idTipoCatalogo = _idTipoPara(value);
+                                    _idMarcaCatalogo = null;
+                                    _idModeloCatalogo = null;
+                                  }),
                             validator: validarTipoAdmin,
+                          ),
+                          const SizedBox(height: 12),
+                          DropdownButtonFormField<int>(
+                            key: const Key('editar-chofer-marca'),
+                            initialValue: _idMarcaCatalogo,
+                            isExpanded: true,
+                            decoration: const InputDecoration(
+                              labelText: 'Marca del vehículo',
+                              border: OutlineInputBorder(),
+                            ),
+                            items: [
+                              for (final marca in _marcasCatalogo)
+                                DropdownMenuItem<int>(
+                                  value: marca.id,
+                                  child: Text(marca.nombre),
+                                ),
+                            ],
+                            onChanged: _guardando
+                                ? null
+                                : (value) => setState(() {
+                                    _idMarcaCatalogo = value;
+                                    _idModeloCatalogo = null;
+                                  }),
+                          ),
+                          const SizedBox(height: 12),
+                          DropdownButtonFormField<int>(
+                            key: const Key('editar-chofer-modelo'),
+                            initialValue: _idModeloCatalogo,
+                            isExpanded: true,
+                            decoration: const InputDecoration(
+                              labelText: 'Modelo del vehículo',
+                              border: OutlineInputBorder(),
+                            ),
+                            items: [
+                              for (final modelo in _modelosCatalogo)
+                                DropdownMenuItem<int>(
+                                  value: modelo.id,
+                                  child: Text(modelo.nombre),
+                                ),
+                            ],
+                            onChanged: _guardando
+                                ? null
+                                : (value) =>
+                                      setState(() => _idModeloCatalogo = value),
                           ),
                           const SizedBox(height: 12),
                           DropdownButtonFormField<int>(

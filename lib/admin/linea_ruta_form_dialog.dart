@@ -456,6 +456,62 @@ class _LineaRutaFormDialogState extends State<LineaRutaFormDialog> {
     return preview;
   }
 
+  RutaPreview previewParaPicker() {
+    double? coordenada(String texto, double minimo, double maximo) {
+      final valor = parseCoordenada(texto);
+      if (valor == null || valor < minimo || valor > maximo) return null;
+      return valor;
+    }
+
+    final paradas = <ParadaInput>[];
+    for (final parada in paradasCtrl) {
+      final latitud = coordenada(parada.lat.text, -90, 90);
+      final longitud = coordenada(parada.lng.text, -180, 180);
+      if (latitud == null || longitud == null) continue;
+      paradas.add(
+        ParadaInput(
+          nombre: parada.nombre.text.trim(),
+          latitud: latitud,
+          longitud: longitud,
+        ),
+      );
+    }
+
+    final puntosControl = <PuntoControlInput>[];
+    for (final punto in puntosCtrl) {
+      final latitud = coordenada(punto.lat.text, -90, 90);
+      final longitud = coordenada(punto.lng.text, -180, 180);
+      if (latitud == null || longitud == null) continue;
+      puntosControl.add(
+        PuntoControlInput(
+          nombre: punto.nombre.text.trim(),
+          latitud: latitud,
+          longitud: longitud,
+        ),
+      );
+    }
+
+    return construirRutaPreview(
+      nombreLinea: nombreCtrl.text.trim(),
+      origenNombre: origenCtrl.text.trim(),
+      destinoNombre: destinoCtrl.text.trim(),
+      latitudOrigen: coordenada(latOrigenCtrl.text, -90, 90),
+      longitudOrigen: coordenada(lngOrigenCtrl.text, -180, 180),
+      latitudDestino: coordenada(latDestinoCtrl.text, -90, 90),
+      longitudDestino: coordenada(lngDestinoCtrl.text, -180, 180),
+      paradas: paradas,
+      nombreRuta:
+          widget.nombreRuta ??
+          (widget.rutaAlterna ? nombreCtrl.text.trim() : null),
+      puntosControl: widget.rutaAlterna || widget.editarRuta
+          ? puntosControl
+          : const [],
+      descripcion: widget.rutaAlterna || widget.editarRuta
+          ? descCtrl.text
+          : null,
+    );
+  }
+
   Widget campoUbicacion({
     required String titulo,
     required TextEditingController nombreCtrl,
@@ -524,6 +580,7 @@ class _LineaRutaFormDialogState extends State<LineaRutaFormDialog> {
             etiqueta: titulo.toLowerCase(),
             latCtrl: latCtrl,
             lngCtrl: lngCtrl,
+            preview: previewParaPicker(),
           ),
         ],
       ],
@@ -718,6 +775,7 @@ class _LineaRutaFormDialogState extends State<LineaRutaFormDialog> {
                           nombreCtrl: punto.nombre,
                           latCtrl: punto.lat,
                           lngCtrl: punto.lng,
+                          preview: previewParaPicker(),
                           onRemove: () {
                             autocompletado.dejarDeObservar(
                               nombre: punto.nombre,
@@ -747,6 +805,15 @@ class _LineaRutaFormDialogState extends State<LineaRutaFormDialog> {
                         'una.',
                         style: TextStyle(fontSize: 12, color: Colors.grey[500]),
                       ),
+                      const SizedBox(height: 8),
+                      Text(
+                        'Paradas del programa: ${paradasCtrl.length}',
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: Colors.indigo,
+                        ),
+                      ),
                       const SizedBox(height: 12),
                       ...paradasCtrl.asMap().entries.map((entry) {
                         final index = entry.key;
@@ -757,6 +824,7 @@ class _LineaRutaFormDialogState extends State<LineaRutaFormDialog> {
                           latCtrl: parada.lat,
                           lngCtrl: parada.lng,
                           puedeEliminar: paradasCtrl.length > 1,
+                          preview: previewParaPicker(),
                           onRemove: () {
                             autocompletado.dejarDeObservar(
                               nombre: parada.nombre,

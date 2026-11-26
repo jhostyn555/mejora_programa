@@ -26,6 +26,46 @@ bool rolRequiereLinea(AppRole role) =>
 int? idLineaParaRol(AppRole role, int? idLinea) =>
     rolRequiereLinea(role) ? idLinea : null;
 
+const String _mensajeErrorCambioRolGenerico =
+    'No se pudo cambiar el rol. Revisa los datos e inténtalo otra vez.';
+
+const Map<String, String> _mensajesErrorCambioRolPermitidos = {
+  'El rol es obligatorio': 'Selecciona un rol.',
+  'No se puede asignar el rol administrador':
+      'No se puede asignar el rol administrador.',
+  'El rol transportista no está soportado; use chofer':
+      'Use el rol Chofer en lugar de Transportista.',
+  'Un administrador no puede cambiar su propio rol':
+      'Un administrador no puede cambiar su propio rol.',
+  'Usuario no encontrado': 'No se encontró el usuario seleccionado.',
+  'Solo un administrador puede cambiar roles':
+      'No tienes permisos para cambiar roles.',
+  'No se puede modificar un perfil administrador':
+      'No se puede modificar un perfil administrador.',
+};
+
+String mensajeErrorCambioRol(Object error) {
+  final texto = switch (error) {
+    StateError() => error.message,
+    _ => error.toString(),
+  };
+  final mensaje = texto.replaceFirst('Bad state: ', '').trim();
+  if (_mensajesErrorCambioRolPermitidos.containsKey(mensaje)) {
+    return _mensajesErrorCambioRolPermitidos[mensaje]!;
+  }
+  if (mensaje.contains('no está activa')) return mensaje;
+  if (mensaje.contains('requiere una línea')) {
+    return 'Debe seleccionar una línea activa para chofer o control.';
+  }
+  if (mensaje.contains('no requiere línea')) {
+    return 'Ese rol no usa línea. Selecciona Cliente.';
+  }
+  if (mensaje.contains('23505') || mensaje.contains('duplicate key')) {
+    return 'El cambio de rol entró en conflicto con otro registro.';
+  }
+  return _mensajeErrorCambioRolGenerico;
+}
+
 int? idLineaDeFila(Map<String, dynamic> fila) {
   final valor = fila['id_linea'];
   if (valor is int) return valor;
