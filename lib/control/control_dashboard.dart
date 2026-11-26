@@ -1,0 +1,89 @@
+// lib/control/control_dashboard.dart
+//
+// Pantalla principal de la Vista del Control.
+//
+// Reemplaza al ControlView minimalista que estaba dentro de lib/auth/views.dart.
+// Esta nueva versión añade:
+//   - Pestaña "Mapa" con vehículos en vivo (realtime) y rutas dibujadas.
+//   - Pestaña "Avisos" para publicar avisos.
+//   - Pestaña "Historial" de viajes de las líneas gestionadas.
+//   - Pestaña "Resumen" con dashboard de métricas y auto-refresh.
+//   - Buscador de choferes.
+//
+// No toca lib/auth/**, lib/services/** ni supabase/**. Toda la lógica nueva
+// vive bajo lib/control/**.
+
+import 'package:flutter/material.dart';
+
+import 'tabs/control_summary_tab.dart';
+import 'tabs/control_map_tab.dart';
+import 'tabs/control_lines_tab.dart';
+import 'tabs/control_vehicles_tab.dart';
+import 'tabs/control_choferes_tab.dart';
+import 'tabs/control_fines_tab.dart';
+import 'tabs/control_avisos_tab.dart';
+import 'tabs/control_history_tab.dart';
+
+/// Dashboard principal del rol Control.
+///
+/// Para usarlo, sustituye en tu punto de entrada (role_home.dart o donde
+/// instancies ControlView) la referencia:
+///
+///   ControlView()  ->  ControlDashboard()
+///
+/// y actualiza el import:
+///
+///   import 'views.dart';
+/// ->
+///   import '../control/control_dashboard.dart';
+class ControlDashboard extends StatelessWidget {
+  const ControlDashboard({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return DefaultTabController(
+      length: 8,
+      child: Column(
+        children: [
+          const Padding(
+            padding: EdgeInsets.fromLTRB(24, 16, 24, 0),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: Text(
+                'Panel de control de líneas',
+                style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
+              ),
+            ),
+          ),
+          const TabBar(
+            isScrollable: true,
+            tabs: [
+              Tab(icon: Icon(Icons.dashboard), text: 'Resumen'),
+              Tab(icon: Icon(Icons.map), text: 'Mapa'),
+              Tab(icon: Icon(Icons.alt_route), text: 'Líneas'),
+              Tab(icon: Icon(Icons.directions_bus), text: 'Vehículos'),
+              Tab(icon: Icon(Icons.people_alt), text: 'Choferes'),
+              Tab(icon: Icon(Icons.gavel), text: 'Multas'),
+              Tab(icon: Icon(Icons.campaign), text: 'Avisos'),
+              Tab(icon: Icon(Icons.history), text: 'Historial'),
+            ],
+          ),
+          const Expanded(
+            child: TabBarView(
+              children: [
+                ControlSummaryTab(),
+                ControlMapTab(),
+                ControlLinesTab(),
+                ControlVehiclesTab(),
+                ControlChoferesTab(),
+                ControlFinesTab(),
+                ControlAvisosTab(),
+                ControlHistoryTab(),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}

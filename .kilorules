@@ -1,0 +1,26 @@
+# Reglas de permisos para Kilo Code
+# Proyecto: mejora_programa (rama mejora-vista-control)
+#
+# Orden de evaluación: allow > ask > deny. Las rutas específicas en allow
+# ganan sobre el wildcard de deny.
+
+# Permitir edición directa
+allow:
+  - lib/admin/punto_control.dart
+  - lib/admin/punto_control_row.dart
+  - lib/control/**
+
+# Pedir confirmación antes de tocar
+ask:
+  - pubspec.yaml
+  - pubspec.lock
+
+# Denegar totalmente
+deny:
+  - lib/admin/**        # excepto los dos archivos anteriores ya en allow
+  - lib/auth/**
+  - lib/services/**
+  - supabase/**
+  - .env
+  - .env.*
+  - **/*.lock
