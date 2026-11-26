@@ -7,6 +7,7 @@
 //   - Pestaña "Mapa" con vehículos en vivo (realtime) y rutas dibujadas.
 //   - Pestaña "Avisos" para publicar avisos.
 //   - Pestaña "Historial" de viajes de las líneas gestionadas.
+//   - Pestaña "Resumen" con dashboard de métricas y auto-refresh.
 //   - Buscador de choferes.
 //
 // No toca lib/auth/**, lib/services/** ni supabase/**. Toda la lógica nueva
@@ -14,6 +15,7 @@
 
 import 'package:flutter/material.dart';
 
+import 'tabs/control_summary_tab.dart';
 import 'tabs/control_map_tab.dart';
 import 'tabs/control_lines_tab.dart';
 import 'tabs/control_vehicles_tab.dart';
@@ -40,7 +42,7 @@ class ControlDashboard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return DefaultTabController(
-      length: 7,
+      length: 8,
       child: Column(
         children: [
           const Padding(
@@ -56,6 +58,7 @@ class ControlDashboard extends StatelessWidget {
           const TabBar(
             isScrollable: true,
             tabs: [
+              Tab(icon: Icon(Icons.dashboard), text: 'Resumen'),
               Tab(icon: Icon(Icons.map), text: 'Mapa'),
               Tab(icon: Icon(Icons.alt_route), text: 'Líneas'),
               Tab(icon: Icon(Icons.directions_bus), text: 'Vehículos'),
@@ -68,6 +71,7 @@ class ControlDashboard extends StatelessWidget {
           const Expanded(
             child: TabBarView(
               children: [
+                ControlSummaryTab(),
                 ControlMapTab(),
                 ControlLinesTab(),
                 ControlVehiclesTab(),

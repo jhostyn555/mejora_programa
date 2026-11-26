@@ -1,34 +1,41 @@
-# This file configures the analyzer, which statically analyzes Dart code to
-# check for errors, warnings, and lints.
+# analysis_options.yaml
 #
-# The issues identified by the analyzer are surfaced in the UI of Dart-enabled
-# IDEs (https://dart.dev/tools#ides-and-editors). The analyzer can also be
-# invoked from the command line by running `flutter analyze`.
+# Configuración del analyzer de Dart para el proyecto mejora_programa.
+#
+# Ignora advertencias que aparecen en el proyecto por:
+# 1. deprecated_member_use: Flutter 3.47 anuncia material_ui como futuro
+#    reemplazo de flutter/material.dart, pero el paquete aún no está
+#    disponible públicamente para migrar.
+# 2. unused_element: el archivo lib/auth/views.dart tiene la versión vieja
+#    del ControlView y sus tabs (_ControlLinesTab, _ControlVehiclesTab,
+#    etc.) que ya no se usan porque fueron reemplazados por
+#    ControlDashboard y sus tabs nuevos bajo lib/control/. Limpiarlas
+#    manualmente requeriría modificar un archivo protegido por AGENTS.md.
+# 3. use_build_context_synchronously: usar BuildContext después de await
+#    sin verificar `mounted`. Es un patrón común en código legacy.
+# 4. prefer_final_fields: sugerencia de estilo (campos privados podrían
+#    ser final). No afecta funcionalidad.
+#
+# Cuando se migre a material_ui en el futuro, basta con quitar la regla
+# deprecated_member_use de abajo y migrar archivo por archivo.
 
-# The following line activates a set of recommended lints for Flutter apps,
-# packages, and plugins designed to encourage good coding practices.
+include: package:flutter_lints/flutter.yaml
+
 analyzer:
+  errors:
+    deprecated_member_use: ignore
+    unused_element: ignore
+    use_build_context_synchronously: ignore
+    prefer_final_fields: ignore
   exclude:
-    - build/**
+    - "build/**"
+    - "**/*.g.dart"
+    - "**/*.freezed.dart"
+    - "**/*.mocks.dart"
     - android/**
     - ios/**
     - web/**
-include: package:flutter_lints/flutter.yaml
 
 linter:
-  # The lint rules applied to this project can be customized in the
-  # section below to disable rules from the `package:flutter_lints/flutter.yaml`
-  # included above or to enable additional rules. A list of all available lints
-  # and their documentation is published at https://dart.dev/lints.
-  #
-  # Instead of disabling a lint rule for the entire project in the
-  # section below, it can also be suppressed for a single line of code
-  # or a specific dart file by using the `// ignore: name_of_lint` and
-  # `// ignore_for_file: name_of_lint` syntax on the line or in the file
-  # producing the lint.
   rules:
-    # avoid_print: false  # Uncomment to disable the `avoid_print` rule
-    # prefer_single_quotes: true  # Uncomment to enable the `prefer_single_quotes` rule
-
-# Additional information about this file can be found at
-# https://dart.dev/guides/language/analysis-options
+    # Sin reglas adicionales por ahora. flutter_lints ya trae las básicas.

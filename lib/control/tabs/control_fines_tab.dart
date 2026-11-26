@@ -108,7 +108,7 @@ class _ControlFinesTabState extends State<ControlFinesTab> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   DropdownButtonFormField<int>(
-                    value: selectedChoferId,
+                    initialValue: selectedChoferId,
                     decoration: const InputDecoration(
                       labelText: 'Chofer',
                       border: OutlineInputBorder(),
