@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
-
-import 'auth_service.dart';
 import 'views.dart';
+import 'auth_service.dart';
+import '../control/control_dashboard.dart';
 import '../driver/driver_panel.dart';
 
 /// Panel de la cuenta: muestra la vista segun el rol confirmado en la base.
@@ -80,7 +80,7 @@ class _RoleHomeState extends State<RoleHome> {
                 ],
               ),
             ),
-            AppRole.control => const ControlView(),
+            AppRole.control => const ControlDashboard(),
           };
 
           return Column(
