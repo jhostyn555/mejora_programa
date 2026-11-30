@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:trufi/admin/tarifa.dart';
 import 'package:trufi/admin/tarifas_screen.dart';
+import 'package:trufi/control/tarifas_linea/tarifa_linea_modelo.dart';
+import 'package:trufi/control/tarifas_linea/tarifa_linea_repositorio.dart';
+import 'package:trufi/control/tarifas_linea/tarifas_por_linea_view.dart';
 
 class FakeTarifasRepositorio implements TarifasRepositorio {
   FakeTarifasRepositorio({List<Map<String, dynamic>>? filas})
@@ -68,9 +70,9 @@ class FakeTarifasRepositorio implements TarifasRepositorio {
       _filas[indice] = {
         ..._filas[indice],
         'monto': monto,
-        if (tipo != null) 'tipo': tipo,
-        if (descripcion != null) 'descripcion': descripcion,
-        if (activo != null) 'activo': activo,
+        'tipo': ?tipo,
+        'descripcion': ?descripcion,
+        'activo': ?activo,
       };
     }
   }
@@ -82,6 +84,27 @@ class FakeTarifasRepositorio implements TarifasRepositorio {
       (f) => f['id_tarifa'] == idTarifa || f['id'] == idTarifa,
     );
   }
+}
+
+class FakeTarifasPorLineaRepositorio
+    implements TarifasPorLineaRepositorio {
+  @override
+  Future<List<TarifaGlobal>> obtenerTarifasGlobales() async =>
+      const [];
+
+  @override
+  Future<List<LineaTarifa>> obtenerLineas() async => const [];
+
+  @override
+  Future<List<TarifaLineaOverride>> obtenerSobrescrituras({int? idLinea}) async =>
+      const [];
+
+  @override
+  Future<void> guardarCambios({
+    required int idLinea,
+    required List<TarifaLineaCambio> cambios,
+    required List<String> tiposRestablecer,
+  }) async {}
 }
 
 List<Map<String, dynamic>> filasDeTarifas() => [
@@ -122,7 +145,10 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
-          body: TarifasScreen(repositorio: repositorio),
+          body: TarifasScreen(
+            repositorio: repositorio,
+            tarifasPorLineaRepositorio: FakeTarifasPorLineaRepositorio(),
+          ),
         ),
       ),
     );
@@ -278,5 +304,18 @@ void main() {
     expect(find.byKey(const Key('tarifas-lista')), findsOneWidget);
     expect(find.byKey(const Key('tarifas-item-1')), findsOneWidget);
     expect(repositorio.cargas, 2);
+  });
+
+  testWidgets('ofrece accesos a tarifas por línea y su historial', (
+    tester,
+  ) async {
+    final repositorio = FakeTarifasRepositorio(filas: filasDeTarifas());
+    await abrirPantalla(tester, repositorio);
+
+    expect(find.byKey(const Key('tarifas-por-linea')), findsOneWidget);
+    expect(find.byKey(const Key('tarifas-historial-lineas')), findsOneWidget);
+
+    await tocar(tester, find.byKey(const Key('tarifas-por-linea')));
+    expect(find.byType(TarifasPorLineaView), findsOneWidget);
   });
 }

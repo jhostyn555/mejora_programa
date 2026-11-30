@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'package:trufi/control/resumen_mapa_ruta.dart';
 import 'package:trufi_core_maps/trufi_core_maps.dart';
 import 'package:trufi_core_utils/trufi_core_utils.dart';
 
@@ -77,7 +78,10 @@ class UbicacionAcciones extends StatelessWidget {
     final lat = parseCoordenada(latCtrl.text);
     final lng = parseCoordenada(lngCtrl.text);
     final inicialValido = esRangoCoordenadas(lat, lng);
-    final datosRuta = preview == null ? null : construirDatosMapaRuta(preview!);
+    final vistaPrevia = preview;
+    final datosRuta = vistaPrevia == null
+        ? null
+        : construirDatosMapaRuta(vistaPrevia);
 
     Widget pagina = ChooseOnMapScreen(
       configuration: ChooseOnMapConfiguration(
@@ -98,6 +102,9 @@ class UbicacionAcciones extends StatelessWidget {
         ),
         child: pagina,
       );
+    }
+    if (vistaPrevia != null) {
+      pagina = ResumenMapaRutaOverlay(preview: vistaPrevia, child: pagina);
     }
 
     final resultado = await Navigator.of(context).push<MapLocationResult>(

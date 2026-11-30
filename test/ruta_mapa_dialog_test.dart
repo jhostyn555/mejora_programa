@@ -80,6 +80,9 @@ void main() {
     expect(find.byKey(const Key('mapa-falso')), findsOneWidget);
     expect(find.text('Vista previa del trazado'), findsOneWidget);
     expect(find.textContaining('MiniBus 270'), findsOneWidget);
+    expect(find.byKey(const Key('resumen-ruta-distancia')), findsOneWidget);
+    expect(find.byKey(const Key('resumen-ruta-paradas')), findsOneWidget);
+    expect(find.textContaining('Paradas: 2'), findsOneWidget);
     expect(find.text('Ida'), findsOneWidget);
     expect(find.text('Vuelta (sentido inverso)'), findsOneWidget);
     expect(find.text('Paradas de ida'), findsOneWidget);
@@ -97,6 +100,11 @@ void main() {
     await abrir(tester);
 
     expect(find.byKey(const Key('mapa-falso')), findsOneWidget);
+
+    await tester.scrollUntilVisible(find.text('Usar este trazado'), 50);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Usar este trazado'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

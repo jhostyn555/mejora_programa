@@ -1,7 +1,71 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:trufi/control/tarifas_linea/historial_tarifas_por_linea_view.dart';
+import 'package:trufi/control/tarifas_linea/tarifa_linea_modelo.dart';
+import 'package:trufi/control/tarifas_linea/tarifa_linea_repositorio.dart';
+import 'package:trufi/control/tarifas_linea/tarifa_linea_service.dart';
+import 'package:trufi/control/tarifas_linea/tarifas_por_linea_view.dart';
 
 import 'admin_service.dart';
+
+abstract class TarifasRepositorio {
+  Future<List<Map<String, dynamic>>> getTarifas();
+
+  Future<void> crearTarifa({
+    required String tipo,
+    required double monto,
+    String? descripcion,
+  });
+
+  Future<void> actualizarTarifa({
+    required int idTarifa,
+    required double monto,
+    String? tipo,
+    String? descripcion,
+    bool? activo,
+  });
+
+  Future<void> eliminarTarifa(int idTarifa);
+}
+
+class _AdminServiceTarifasRepositorio implements TarifasRepositorio {
+  final AdminService _service = AdminService.instance;
+
+  @override
+  Future<List<Map<String, dynamic>>> getTarifas() => _service.getTarifas();
+
+  @override
+  Future<void> crearTarifa({
+    required String tipo,
+    required double monto,
+    String? descripcion,
+  }) =>
+      _service.crearTarifa(
+        tipo: tipo,
+        monto: monto,
+        descripcion: descripcion,
+      );
+
+  @override
+  Future<void> actualizarTarifa({
+    required int idTarifa,
+    required double monto,
+    String? tipo,
+    String? descripcion,
+    bool? activo,
+  }) =>
+      _service.actualizarTarifa(
+        idTarifa: idTarifa,
+        monto: monto,
+        tipo: tipo,
+        descripcion: descripcion,
+        activo: activo,
+      );
+
+  @override
+  Future<void> eliminarTarifa(int idTarifa) =>
+      _service.eliminarTarifa(idTarifa);
+}
 
 // ---------------------------------------------------------------------------
 // Modelo ligero de tarifa para la pantalla
@@ -41,14 +105,22 @@ class _TarifaItem {
 /// Pantalla de tarifas con CRUD completo (crear, editar, activar/desactivar
 /// y eliminar).
 class TarifasScreen extends StatefulWidget {
-  const TarifasScreen({super.key});
+  const TarifasScreen({
+    super.key,
+    this.repositorio,
+    this.tarifasPorLineaRepositorio,
+  });
+
+  final TarifasRepositorio? repositorio;
+  final TarifasPorLineaRepositorio? tarifasPorLineaRepositorio;
 
   @override
   State<TarifasScreen> createState() => _TarifasScreenState();
 }
 
 class _TarifasScreenState extends State<TarifasScreen> {
-  final _service = AdminService.instance;
+  late final TarifasRepositorio _repositorio;
+  late final TarifasPorLineaRepositorio _tarifasPorLineaRepositorio;
 
   List<_TarifaItem> _tarifas = [];
   bool _loading = true;
@@ -57,6 +129,10 @@ class _TarifasScreenState extends State<TarifasScreen> {
   @override
   void initState() {
     super.initState();
+    _repositorio = widget.repositorio ?? _AdminServiceTarifasRepositorio();
+    _tarifasPorLineaRepositorio =
+        widget.tarifasPorLineaRepositorio ??
+        SupabaseTarifasPorLineaRepositorio();
     _cargar();
   }
 
@@ -70,7 +146,7 @@ class _TarifasScreenState extends State<TarifasScreen> {
       _error = null;
     });
     try {
-      final rows = await _service.getTarifas();
+      final rows = await _repositorio.getTarifas();
       if (!mounted) return;
       setState(() {
         _tarifas = rows.map(_TarifaItem.fromRow).toList();
@@ -97,7 +173,7 @@ class _TarifasScreenState extends State<TarifasScreen> {
     if (resultado == null || !mounted) return;
 
     try {
-      await _service.crearTarifa(
+      await _repositorio.crearTarifa(
         tipo: resultado.tipo,
         monto: resultado.monto,
         descripcion: resultado.descripcion.trim().isEmpty
@@ -121,7 +197,7 @@ class _TarifasScreenState extends State<TarifasScreen> {
     if (resultado == null || !mounted) return;
 
     try {
-      await _service.actualizarTarifa(
+      await _repositorio.actualizarTarifa(
         idTarifa: tarifa.id,
         monto: resultado.monto,
         tipo: resultado.tipo,
@@ -141,7 +217,7 @@ class _TarifasScreenState extends State<TarifasScreen> {
 
   Future<void> _toggleActivo(_TarifaItem tarifa, bool nuevoValor) async {
     try {
-      await _service.actualizarTarifa(
+      await _repositorio.actualizarTarifa(
         idTarifa: tarifa.id,
         monto: tarifa.monto,
         tipo: tarifa.tipo,
@@ -184,7 +260,7 @@ class _TarifasScreenState extends State<TarifasScreen> {
     if (confirmar != true || !mounted) return;
 
     try {
-      await _service.eliminarTarifa(tarifa.id);
+      await _repositorio.eliminarTarifa(tarifa.id);
       if (!mounted) return;
       _mostrarSnack('Tarifa "${tarifa.tipo}" eliminada');
       _cargar();
@@ -192,6 +268,26 @@ class _TarifasScreenState extends State<TarifasScreen> {
       if (!mounted) return;
       _mostrarSnack('Error al eliminar tarifa: $e', error: true);
     }
+  }
+
+  void _abrirTarifasPorLinea() {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => TarifasPorLineaView(
+          repositorio: _tarifasPorLineaRepositorio,
+        ),
+      ),
+    );
+  }
+
+  void _abrirHistorialPorLinea() {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => HistorialTarifasPorLineaView(
+          repositorio: _tarifasPorLineaRepositorio,
+        ),
+      ),
+    );
   }
 
   // -------------------------------------------------------------------------
@@ -233,9 +329,14 @@ class _TarifasScreenState extends State<TarifasScreen> {
         // --- Cabecera ---
         Padding(
           padding: const EdgeInsets.fromLTRB(24, 16, 24, 8),
-          child: Row(
+          child: Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 12,
+            runSpacing: 8,
             children: [
-              const Expanded(
+              const SizedBox(
+                width: 260,
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -254,10 +355,29 @@ class _TarifasScreenState extends State<TarifasScreen> {
                   ],
                 ),
               ),
-              FilledButton.icon(
-                onPressed: _loading ? null : _crear,
-                icon: const Icon(Icons.add),
-                label: const Text('Nueva tarifa'),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  OutlinedButton.icon(
+                    key: const Key('tarifas-por-linea'),
+                    onPressed: _abrirTarifasPorLinea,
+                    icon: const Icon(Icons.route),
+                    label: const Text('Tarifas por línea'),
+                  ),
+                  TextButton.icon(
+                    key: const Key('tarifas-historial-lineas'),
+                    onPressed: _abrirHistorialPorLinea,
+                    icon: const Icon(Icons.history),
+                    label: const Text('Historial de líneas'),
+                  ),
+                  FilledButton.icon(
+                    key: const Key('tarifas-nueva'),
+                    onPressed: _loading ? null : _crear,
+                    icon: const Icon(Icons.add),
+                    label: const Text('Nueva tarifa'),
+                  ),
+                ],
               ),
             ],
           ),
@@ -277,6 +397,7 @@ class _TarifasScreenState extends State<TarifasScreen> {
 
     if (_error != null) {
       return Center(
+        key: const Key('tarifas-error'),
         child: Padding(
           padding: const EdgeInsets.all(24),
           child: Column(
@@ -298,6 +419,7 @@ class _TarifasScreenState extends State<TarifasScreen> {
               ),
               const SizedBox(height: 16),
               FilledButton.icon(
+                key: const Key('tarifas-reintentar'),
                 onPressed: _cargar,
                 icon: const Icon(Icons.refresh),
                 label: const Text('Reintentar'),
@@ -310,6 +432,7 @@ class _TarifasScreenState extends State<TarifasScreen> {
 
     if (_tarifas.isEmpty) {
       return Center(
+        key: const Key('tarifas-vacio'),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -338,6 +461,7 @@ class _TarifasScreenState extends State<TarifasScreen> {
     return RefreshIndicator(
       onRefresh: _cargar,
       child: ListView.builder(
+        key: const Key('tarifas-lista'),
         padding: const EdgeInsets.all(16),
         itemCount: _tarifas.length,
         itemBuilder: (context, i) => _buildCard(_tarifas[i]),
@@ -350,7 +474,7 @@ class _TarifasScreenState extends State<TarifasScreen> {
     final ultimaActualizacion = _formatoFecha(tarifa.updatedAt);
 
     return Card(
-      key: ValueKey(tarifa.id),
+      key: Key('tarifas-item-${tarifa.id}'),
       margin: const EdgeInsets.only(bottom: 12),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
@@ -418,6 +542,7 @@ class _TarifasScreenState extends State<TarifasScreen> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Switch(
+                  key: Key('tarifas-activo-${tarifa.id}'),
                   value: tarifa.activo,
                   onChanged: (val) => _toggleActivo(tarifa, val),
                   thumbIcon: WidgetStateProperty.resolveWith<Icon?>((states) {
@@ -431,11 +556,13 @@ class _TarifasScreenState extends State<TarifasScreen> {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     IconButton(
+                      key: Key('tarifas-editar-${tarifa.id}'),
                       icon: const Icon(Icons.edit_outlined, color: Colors.blue),
                       tooltip: 'Editar tarifa',
                       onPressed: () => _editar(tarifa),
                     ),
                     IconButton(
+                      key: Key('tarifas-eliminar-${tarifa.id}'),
                       icon: const Icon(Icons.delete_outline, color: Colors.red),
                       tooltip: 'Eliminar tarifa',
                       onPressed: () => _eliminar(tarifa),
@@ -542,7 +669,7 @@ class _TarifaFormDialogState extends State<_TarifaFormDialog> {
   void _guardar() {
     if (!_formKey.currentState!.validate()) return;
 
-    final monto = double.tryParse(_montoCtrl.text.replaceAll(',', '.'));
+    final monto = parseMontoTarifa(_montoCtrl.text);
     if (monto == null || monto < 0) return;
 
     setState(() => _guardando = true);
@@ -566,6 +693,7 @@ class _TarifaFormDialogState extends State<_TarifaFormDialog> {
         vertical: 24,
       ),
       child: ConstrainedBox(
+        key: const Key('tarifa-form-constrained'),
         constraints: BoxConstraints(
           maxWidth: ancho ? 520 : double.infinity,
           maxHeight: size.height * 0.9,
@@ -618,15 +746,7 @@ class _TarifaFormDialogState extends State<_TarifaFormDialog> {
                       prefixText: 'Bs. ',
                       border: OutlineInputBorder(),
                     ),
-                    validator: (v) {
-                      if (v == null || v.trim().isEmpty) {
-                        return 'Ingrese el monto';
-                      }
-                      final m = double.tryParse(v.replaceAll(',', '.'));
-                      if (m == null) return 'Monto inválido';
-                      if (m < 0) return 'El monto no puede ser negativo';
-                      return null;
-                    },
+                    validator: validarMontoTarifa,
                   ),
                   const SizedBox(height: 14),
 
@@ -643,6 +763,7 @@ class _TarifaFormDialogState extends State<_TarifaFormDialog> {
                       border: OutlineInputBorder(),
                       alignLabelWithHint: true,
                     ),
+                    validator: validarDescripcionTarifa,
                   ),
 
                   const SizedBox(height: 8),
@@ -661,6 +782,7 @@ class _TarifaFormDialogState extends State<_TarifaFormDialog> {
                         child: const Text('Cancelar'),
                       ),
                       FilledButton.icon(
+                        key: const Key('tarifa-guardar'),
                         onPressed: _guardando ? null : _guardar,
                         icon: _guardando
                             ? const SizedBox(
@@ -701,11 +823,7 @@ class _TarifaFormDialogState extends State<_TarifaFormDialog> {
             hintText: 'normal, estudiante, tercera_edad...',
             border: OutlineInputBorder(),
           ),
-          validator: (v) {
-            if (v == null || v.trim().isEmpty) return 'Ingrese el tipo';
-            if (v.trim().length < 2) return 'Mínimo 2 caracteres';
-            return null;
-          },
+          validator: validarTipoTarifa,
         ),
         const SizedBox(height: 6),
         // Chips de sugerencia

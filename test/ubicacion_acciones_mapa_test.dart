@@ -80,6 +80,10 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byKey(const Key('capa-ruta-preview')), findsOneWidget);
+      expect(find.byKey(const Key('resumen-ruta-distancia')), findsOneWidget);
+      expect(find.byKey(const Key('resumen-ruta-paradas')), findsOneWidget);
+      expect(find.textContaining('Distancia:'), findsOneWidget);
+      expect(find.textContaining('Paradas: 1'), findsOneWidget);
     },
   );
 }
