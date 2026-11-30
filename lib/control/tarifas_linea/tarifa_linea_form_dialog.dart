@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:trufi/control/utils/formatters.dart';
+import 'package:trufi/control/tarifas_linea/tarifa_distancia_campos.dart';
+import 'package:trufi/control/tarifas_linea/tarifa_distancia_mapa.dart';
+import 'package:trufi/control/tarifas_linea/tarifa_distancia_modelo.dart';
 import 'package:trufi/control/tarifas_linea/tarifa_linea_modelo.dart';
 
 Future<TarifaLineaFormResultado?> showTarifaLineaFormDialog({
@@ -8,6 +11,7 @@ Future<TarifaLineaFormResultado?> showTarifaLineaFormDialog({
   required LineaTarifa linea,
   required List<TarifaGlobal> tarifasGlobales,
   required List<TarifaEfectivaPorLinea> efectivas,
+  ConfigTarifaDistanciaLinea? configuracionDistancia,
 }) {
   return showDialog<TarifaLineaFormResultado>(
     context: context,
@@ -15,6 +19,7 @@ Future<TarifaLineaFormResultado?> showTarifaLineaFormDialog({
       linea: linea,
       tarifasGlobales: tarifasGlobales,
       efectivas: efectivas,
+      configuracionDistancia: configuracionDistancia,
     ),
   );
 }
@@ -24,20 +29,30 @@ class _TarifaLineaFormDialog extends StatefulWidget {
     required this.linea,
     required this.tarifasGlobales,
     required this.efectivas,
+    this.configuracionDistancia,
   });
 
   final LineaTarifa linea;
   final List<TarifaGlobal> tarifasGlobales;
   final List<TarifaEfectivaPorLinea> efectivas;
+  final ConfigTarifaDistanciaLinea? configuracionDistancia;
 
   @override
-  State<_TarifaLineaFormDialog> createState() =>
-      _TarifaLineaFormDialogState();
+  State<_TarifaLineaFormDialog> createState() => _TarifaLineaFormDialogState();
 }
 
 class _TarifaLineaFormDialogState extends State<_TarifaLineaFormDialog> {
   final _formKey = GlobalKey<FormState>();
   late final List<TextEditingController> _controles;
+
+  late ConfigTarifaDistancia _config;
+  late double? _latitudOrigen;
+  late double? _longitudOrigen;
+  late double? _latitudDestino;
+  late double? _longitudDestino;
+  double? _distanciaIdaKm;
+  double? _distanciaVueltaKm;
+  String? _errorDistancia;
 
   @override
   void initState() {
@@ -45,6 +60,76 @@ class _TarifaLineaFormDialogState extends State<_TarifaLineaFormDialog> {
     _controles = widget.efectivas
         .map((e) => TextEditingController(text: e.monto.toStringAsFixed(2)))
         .toList();
+
+    final conf = widget.configuracionDistancia;
+    _config = conf?.config ?? ConfigTarifaDistancia.desactivada;
+    _latitudOrigen = conf?.latitudOrigen ?? widget.linea.latitudOrigen;
+    _longitudOrigen = conf?.longitudOrigen ?? widget.linea.longitudOrigen;
+    _latitudDestino = conf?.latitudDestino ?? widget.linea.latitudDestino;
+    _longitudDestino = conf?.longitudDestino ?? widget.linea.longitudDestino;
+    _recalcularDistancias();
+  }
+
+  bool get _tieneOrigenDestino =>
+      esCoordenadaValida(_latitudOrigen, _longitudOrigen) &&
+      esCoordenadaValida(_latitudDestino, _longitudDestino);
+
+  void _recalcularDistancias() {
+    _distanciaIdaKm = distanciaKmEntre(
+      latitudOrigen: _latitudOrigen,
+      longitudOrigen: _longitudOrigen,
+      latitudDestino: _latitudDestino,
+      longitudDestino: _longitudDestino,
+    );
+    _distanciaVueltaKm = distanciaKmEntre(
+      latitudOrigen: _latitudDestino,
+      longitudOrigen: _longitudDestino,
+      latitudDestino: _latitudOrigen,
+      longitudDestino: _longitudOrigen,
+    );
+  }
+
+  void _actualizarConfig(ConfigTarifaDistancia config) {
+    setState(() {
+      _config = config;
+      _errorDistancia = null;
+    });
+  }
+
+  Future<void> _elegirEnMapa() async {
+    final puntos = await elegirOrigenDestinoEnMapa(
+      context: context,
+      nombreOrigen: widget.linea.origenNombre,
+      nombreDestino: widget.linea.destinoNombre,
+      latitudOrigen: _latitudOrigen,
+      longitudOrigen: _longitudOrigen,
+      latitudDestino: _latitudDestino,
+      longitudDestino: _longitudDestino,
+    );
+    if (puntos == null || !mounted) return;
+    setState(() {
+      _latitudOrigen = puntos.latitudOrigen;
+      _longitudOrigen = puntos.longitudOrigen;
+      _latitudDestino = puntos.latitudDestino;
+      _longitudDestino = puntos.longitudDestino;
+      _recalcularDistancias();
+      _errorDistancia = null;
+    });
+  }
+
+  Future<void> _verEnMapa() async {
+    if (!_tieneOrigenDestino) return;
+    await verOrigenDestinoEnMapa(
+      context: context,
+      nombreOrigen: widget.linea.origenNombre,
+      nombreDestino: widget.linea.destinoNombre,
+      latitudOrigen: _latitudOrigen!,
+      longitudOrigen: _longitudOrigen!,
+      latitudDestino: _latitudDestino!,
+      longitudDestino: _longitudDestino!,
+      distanciaIdaKm: _distanciaIdaKm,
+      distanciaVueltaKm: _distanciaVueltaKm,
+    );
   }
 
   @override
@@ -73,11 +158,36 @@ class _TarifaLineaFormDialogState extends State<_TarifaLineaFormDialog> {
       }
     }
 
+    final error = validarConfigTarifaDistancia(
+      config: _config,
+      tieneOrigenDestino: _tieneOrigenDestino,
+      requiereUbicacion: true,
+    );
+    if (error != null) {
+      setState(() => _errorDistancia = error);
+      return;
+    }
+
+    ConfigTarifaDistanciaLinea? distancia;
+    if (_config.porDistancia || widget.configuracionDistancia != null) {
+      distancia = ConfigTarifaDistanciaLinea(
+        idLinea: widget.linea.id,
+        config: _config,
+        latitudOrigen: _latitudOrigen,
+        longitudOrigen: _longitudOrigen,
+        latitudDestino: _latitudDestino,
+        longitudDestino: _longitudDestino,
+        distanciaIdaKm: _distanciaIdaKm,
+        distanciaVueltaKm: _distanciaVueltaKm,
+      );
+    }
+
     Navigator.of(context).pop(
       TarifaLineaFormResultado(
         idLinea: widget.linea.id,
         cambios: cambios,
         tiposRestablecer: restablecer,
+        distancia: distancia,
       ),
     );
   }
@@ -108,7 +218,10 @@ class _TarifaLineaFormDialogState extends State<_TarifaLineaFormDialog> {
                 children: [
                   Row(
                     children: [
-                      const Icon(Icons.confirmation_number, color: Colors.indigo),
+                      const Icon(
+                        Icons.confirmation_number,
+                        color: Colors.indigo,
+                      ),
                       const SizedBox(width: 10),
                       Expanded(
                         child: Text(
@@ -125,7 +238,26 @@ class _TarifaLineaFormDialogState extends State<_TarifaLineaFormDialog> {
                   ),
                   const SizedBox(height: 20),
                   ...List.generate(widget.efectivas.length, _campoMonto),
-                  const SizedBox(height: 12),
+                  const Divider(height: 28),
+                  TarifaDistanciaCampos(
+                    initial: _config,
+                    onChanged: _actualizarConfig,
+                  ),
+                  if (_config.porDistancia) ...[
+                    const SizedBox(height: 8),
+                    _bloqueRecorrido(context),
+                  ],
+                  if (_errorDistancia != null) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      _errorDistancia!,
+                      key: const Key('tarifa-distancia-error'),
+                      style: TextStyle(
+                        color: Theme.of(context).colorScheme.error,
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 16),
                   Wrap(
                     alignment: WrapAlignment.end,
                     spacing: 8,
@@ -148,6 +280,104 @@ class _TarifaLineaFormDialogState extends State<_TarifaLineaFormDialog> {
           ),
         ),
       ),
+    );
+  }
+
+  Widget _bloqueRecorrido(BuildContext context) {
+    final theme = Theme.of(context);
+    final tiene = _tieneOrigenDestino;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text('Recorrido y distancia', style: theme.textTheme.titleSmall),
+        const SizedBox(height: 8),
+        _filaRecorrido(
+          contexto: 'Ida',
+          desde: widget.linea.origenNombre,
+          hasta: widget.linea.destinoNombre,
+          distancia: _distanciaIdaKm,
+        ),
+        const SizedBox(height: 6),
+        _filaRecorrido(
+          contexto: 'Vuelta',
+          desde: widget.linea.destinoNombre,
+          hasta: widget.linea.origenNombre,
+          distancia: _distanciaVueltaKm,
+        ),
+        if (!tiene) ...[
+          const SizedBox(height: 10),
+          Container(
+            key: const Key('tarifa-distancia-sin-coordenadas'),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            decoration: BoxDecoration(
+              color: theme.colorScheme.errorContainer,
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Row(
+              children: [
+                Icon(
+                  Icons.warning_amber_rounded,
+                  color: theme.colorScheme.onErrorContainer,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'La línea no tiene latitud/longitud de origen y destino. '
+                    'Configúralas en Líneas o selecciónalas en el mapa.',
+                    style: TextStyle(color: theme.colorScheme.onErrorContainer),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+        const SizedBox(height: 10),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            OutlinedButton.icon(
+              key: const Key('tarifa-distancia-elegir-mapa'),
+              onPressed: tiene ? _elegirEnMapa : null,
+              icon: const Icon(Icons.add_location_alt_outlined),
+              label: const Text('Elegir en el mapa'),
+            ),
+            TextButton.icon(
+              key: const Key('tarifa-distancia-ver-mapa'),
+              onPressed: tiene ? _verEnMapa : null,
+              icon: const Icon(Icons.map_outlined),
+              label: const Text('Ver en el mapa'),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _filaRecorrido({
+    required String contexto,
+    required String desde,
+    required String hasta,
+    required double? distancia,
+  }) {
+    final origen = desde.trim().isEmpty ? 'Origen' : desde.trim();
+    final destino = hasta.trim().isEmpty ? 'Destino' : hasta.trim();
+    return Row(
+      children: [
+        SizedBox(
+          width: 64,
+          child: Text(
+            contexto,
+            style: const TextStyle(fontWeight: FontWeight.w600),
+          ),
+        ),
+        Expanded(
+          child: Text('$origen → $destino', overflow: TextOverflow.ellipsis),
+        ),
+        const SizedBox(width: 8),
+        Text(formatearDistanciaKm(distancia)),
+      ],
     );
   }
 

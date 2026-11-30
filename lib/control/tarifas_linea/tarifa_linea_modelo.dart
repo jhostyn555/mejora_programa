@@ -1,3 +1,5 @@
+import 'package:trufi/control/tarifas_linea/tarifa_distancia_modelo.dart';
+
 class TarifaGlobal {
   final int id;
   final String tipo;
@@ -5,6 +7,7 @@ class TarifaGlobal {
   final String descripcion;
   final bool activo;
   final String updatedAt;
+  final ConfigTarifaDistancia distancia;
 
   const TarifaGlobal({
     required this.id,
@@ -13,6 +16,7 @@ class TarifaGlobal {
     required this.descripcion,
     required this.activo,
     this.updatedAt = '',
+    this.distancia = ConfigTarifaDistancia.desactivada,
   });
 
   factory TarifaGlobal.fromRow(Map<String, dynamic> row) {
@@ -23,6 +27,7 @@ class TarifaGlobal {
       descripcion: _texto(row['descripcion']),
       activo: _booleano(row['activo']),
       updatedAt: _texto(row['updated_at'] ?? row['updatedAt']),
+      distancia: ConfigTarifaDistancia.fromRow(row),
     );
   }
 }
@@ -31,18 +36,40 @@ class LineaTarifa {
   final int id;
   final String nombre;
   final String descripcion;
+  final String origenNombre;
+  final String destinoNombre;
+  final double? latitudOrigen;
+  final double? longitudOrigen;
+  final double? latitudDestino;
+  final double? longitudDestino;
 
   const LineaTarifa({
     required this.id,
     required this.nombre,
     this.descripcion = '',
+    this.origenNombre = '',
+    this.destinoNombre = '',
+    this.latitudOrigen,
+    this.longitudOrigen,
+    this.latitudDestino,
+    this.longitudDestino,
   });
+
+  bool get tieneOrigenDestino =>
+      esCoordenadaValida(latitudOrigen, longitudOrigen) &&
+      esCoordenadaValida(latitudDestino, longitudDestino);
 
   factory LineaTarifa.fromRow(Map<String, dynamic> row) {
     return LineaTarifa(
       id: _entero(row['id_linea'] ?? row['id']) ?? 0,
       nombre: _texto(row['nombre_linea'] ?? row['nombre']),
       descripcion: _texto(row['descripcion']),
+      origenNombre: _texto(row['origen_nombre']),
+      destinoNombre: _texto(row['destino_nombre']),
+      latitudOrigen: _decimal(row['latitud_origen']),
+      longitudOrigen: _decimal(row['longitud_origen']),
+      latitudDestino: _decimal(row['latitud_destino']),
+      longitudDestino: _decimal(row['longitud_destino']),
     );
   }
 }
@@ -113,11 +140,13 @@ class TarifaLineaFormResultado {
   final int idLinea;
   final List<TarifaLineaCambio> cambios;
   final List<String> tiposRestablecer;
+  final ConfigTarifaDistanciaLinea? distancia;
 
   const TarifaLineaFormResultado({
     required this.idLinea,
     required this.cambios,
     required this.tiposRestablecer,
+    this.distancia,
   });
 }
 
@@ -135,8 +164,8 @@ List<TarifaEfectivaPorLinea> combinarTarifasPorLinea({
 
   return globales.map((global) {
     final override = porTipo[_normalizar(global.tipo)];
-    final distinto = override != null &&
-        (override.monto - global.monto).abs() > 0.001;
+    final distinto =
+        override != null && (override.monto - global.monto).abs() > 0.001;
     return TarifaEfectivaPorLinea(
       idLinea: idLinea,
       tipo: global.tipo,
@@ -231,5 +260,4 @@ bool _booleano(dynamic valor) {
   return _texto(valor).toLowerCase() == 'true';
 }
 
-String _numeroTexto(String? valor) =>
-    (valor ?? '').trim().replaceAll(',', '.');
+String _numeroTexto(String? valor) => (valor ?? '').trim().replaceAll(',', '.');

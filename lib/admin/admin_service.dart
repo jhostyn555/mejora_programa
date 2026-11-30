@@ -1,6 +1,7 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../auth/auth_service.dart';
+import '../control/tarifas_linea/tarifa_distancia_modelo.dart';
 import 'catalogo_vehiculo.dart';
 import 'dashboard_stats.dart';
 import 'editar_chofer_datos.dart';
@@ -1631,7 +1632,11 @@ class AdminService {
   Future<List<Map<String, dynamic>>> getTarifas() async {
     final res = await _client
         .from('tarifa')
-        .select('id_tarifa, tipo, monto, descripcion, activo, updated_at')
+        .select(
+          'id_tarifa, tipo, monto, descripcion, activo, updated_at, '
+          'por_distancia, modo_distancia, precio_por_km, precio_ida, '
+          'precio_vuelta',
+        )
         .order('tipo');
 
     return (res as List)
@@ -1645,10 +1650,12 @@ class AdminService {
     String? tipo,
     String? descripcion,
     bool? activo,
+    ConfigTarifaDistancia? distancia,
   }) async {
     final updates = <String, dynamic>{
       'monto': monto,
       'updated_at': DateTime.now().toUtc().toIso8601String(),
+      if (distancia != null) ...distancia.toRow(),
     };
     if (tipo != null) updates['tipo'] = tipo.trim();
     if (descripcion != null) updates['descripcion'] = descripcion.trim();
@@ -1661,6 +1668,7 @@ class AdminService {
     required String tipo,
     required double monto,
     String? descripcion,
+    ConfigTarifaDistancia? distancia,
   }) async {
     await _client.from('tarifa').insert({
       'tipo': tipo.trim(),
@@ -1668,6 +1676,7 @@ class AdminService {
       'descripcion': descripcion?.trim(),
       'activo': true,
       'updated_at': DateTime.now().toUtc().toIso8601String(),
+      ...?distancia?.toRow(),
     });
   }
 

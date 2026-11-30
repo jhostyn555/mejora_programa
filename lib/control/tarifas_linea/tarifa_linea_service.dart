@@ -1,9 +1,9 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:trufi/control/tarifas_linea/tarifa_distancia_modelo.dart';
 import 'package:trufi/control/tarifas_linea/tarifa_linea_modelo.dart';
 import 'package:trufi/control/tarifas_linea/tarifa_linea_repositorio.dart';
 
-class SupabaseTarifasPorLineaRepositorio
-    implements TarifasPorLineaRepositorio {
+class SupabaseTarifasPorLineaRepositorio implements TarifasPorLineaRepositorio {
   SupabaseTarifasPorLineaRepositorio({SupabaseClient? client})
     : _client = client ?? Supabase.instance.client;
 
@@ -13,7 +13,11 @@ class SupabaseTarifasPorLineaRepositorio
   Future<List<TarifaGlobal>> obtenerTarifasGlobales() async {
     final respuesta = await _client
         .from('tarifa')
-        .select('id_tarifa, tipo, monto, descripcion, activo, updated_at')
+        .select(
+          'id_tarifa, tipo, monto, descripcion, activo, updated_at, '
+          'por_distancia, modo_distancia, precio_por_km, precio_ida, '
+          'precio_vuelta',
+        )
         .order('tipo');
     return _filas(respuesta).map(TarifaGlobal.fromRow).toList();
   }
@@ -22,13 +26,18 @@ class SupabaseTarifasPorLineaRepositorio
   Future<List<LineaTarifa>> obtenerLineas() async {
     final respuesta = await _client
         .from('linea')
-        .select('id_linea, nombre_linea')
+        .select(
+          'id_linea, nombre_linea, origen_nombre, destino_nombre, '
+          'latitud_origen, longitud_origen, latitud_destino, longitud_destino',
+        )
         .order('nombre_linea');
     return _filas(respuesta).map(LineaTarifa.fromRow).toList();
   }
 
   @override
-  Future<List<TarifaLineaOverride>> obtenerSobrescrituras({int? idLinea}) async {
+  Future<List<TarifaLineaOverride>> obtenerSobrescrituras({
+    int? idLinea,
+  }) async {
     var consulta = _client
         .from('tarifa_linea')
         .select('id_linea, tipo, monto, descripcion, updated_at');
@@ -40,10 +49,18 @@ class SupabaseTarifasPorLineaRepositorio
   }
 
   @override
+  Future<List<ConfigTarifaDistanciaLinea>>
+  obtenerConfiguracionesDistancia() async {
+    final respuesta = await _client.from('tarifa_linea_distancia').select();
+    return _filas(respuesta).map(ConfigTarifaDistanciaLinea.fromRow).toList();
+  }
+
+  @override
   Future<void> guardarCambios({
     required int idLinea,
     required List<TarifaLineaCambio> cambios,
     required List<String> tiposRestablecer,
+    ConfigTarifaDistanciaLinea? distancia,
   }) async {
     final ahora = DateTime.now().toUtc().toIso8601String();
 
@@ -69,6 +86,12 @@ class SupabaseTarifasPorLineaRepositorio
           .delete()
           .eq('id_linea', idLinea)
           .inFilter('tipo', tiposRestablecer);
+    }
+
+    if (distancia != null) {
+      await _client.from('tarifa_linea_distancia').upsert({
+        ...distancia.copyWith(idLinea: idLinea).toRow(updatedAt: ahora),
+      }, onConflict: 'id_linea');
     }
   }
 

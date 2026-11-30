@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:trufi/control/utils/formatters.dart';
+import 'package:trufi/control/tarifas_linea/tarifa_distancia_modelo.dart';
 import 'package:trufi/control/tarifas_linea/tarifa_linea_form_dialog.dart';
 import 'package:trufi/control/tarifas_linea/tarifa_linea_modelo.dart';
 import 'package:trufi/control/tarifas_linea/tarifa_linea_repositorio.dart';
@@ -26,8 +27,7 @@ class _TarifasPorLineaViewState extends State<TarifasPorLineaView> {
   @override
   void initState() {
     super.initState();
-    _repositorio =
-        widget.repositorio ?? SupabaseTarifasPorLineaRepositorio();
+    _repositorio = widget.repositorio ?? SupabaseTarifasPorLineaRepositorio();
     _cargar();
   }
 
@@ -106,6 +106,9 @@ class _TarifasPorLineaViewState extends State<TarifasPorLineaView> {
               return _LineaCard(
                 linea: lineas[indice],
                 resumen: _resumen(datos, lineas[indice].id),
+                configuracionDistancia: datos.configuracionDe(
+                  lineas[indice].id,
+                ),
                 onTap: () => _editar(lineas[indice]),
               );
             },
@@ -134,10 +137,7 @@ class _TarifasPorLineaViewState extends State<TarifasPorLineaView> {
   }
 
   Widget _buildVacio(String mensaje) {
-    return Center(
-      key: const Key('tarifas-linea-vacio'),
-      child: Text(mensaje),
-    );
+    return Center(key: const Key('tarifas-linea-vacio'), child: Text(mensaje));
   }
 
   List<LineaTarifa> _filtrar(List<LineaTarifa> lineas) {
@@ -172,6 +172,7 @@ class _TarifasPorLineaViewState extends State<TarifasPorLineaView> {
         overrides: datos.overrides,
         idLinea: linea.id,
       ),
+      configuracionDistancia: datos.configuracionDe(linea.id),
     );
     if (resultado == null || !mounted) return;
 
@@ -181,6 +182,7 @@ class _TarifasPorLineaViewState extends State<TarifasPorLineaView> {
         idLinea: resultado.idLinea,
         cambios: resultado.cambios,
         tiposRestablecer: resultado.tiposRestablecer,
+        distancia: resultado.distancia,
       );
       if (!mounted) return;
       _mostrarMensaje('Tarifas de ${linea.nombre} actualizadas');
@@ -211,21 +213,44 @@ class _LineaCard extends StatelessWidget {
     required this.linea,
     required this.resumen,
     required this.onTap,
+    this.configuracionDistancia,
   });
 
   final LineaTarifa linea;
   final String resumen;
   final VoidCallback onTap;
+  final ConfigTarifaDistanciaLinea? configuracionDistancia;
 
   @override
   Widget build(BuildContext context) {
+    final distancia = configuracionDistancia?.config;
+    final activa = distancia?.porDistancia ?? false;
     return Card(
       key: Key('tarifas-linea-item-${linea.id}'),
       child: ListTile(
         leading: CircleAvatar(child: Text('${linea.id}')),
         title: Text(linea.nombre),
         subtitle: Text(resumen),
-        trailing: const Icon(Icons.edit),
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (activa)
+              Container(
+                key: Key('tarifas-linea-distancia-${linea.id}'),
+                margin: const EdgeInsets.only(right: 8),
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                decoration: BoxDecoration(
+                  color: Theme.of(context).colorScheme.secondaryContainer,
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: Text(
+                  distancia!.resumen,
+                  style: Theme.of(context).textTheme.labelSmall,
+                ),
+              ),
+            const Icon(Icons.edit),
+          ],
+        ),
         onTap: onTap,
       ),
     );
