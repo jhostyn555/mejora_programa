@@ -1,8 +1,11 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../auth/supabase_config.dart';
+import '../control/tarifas_linea/tarifa_distancia_modelo.dart';
+import '../control/tarifas_linea/tarifa_linea_modelo.dart';
 import 'pago_datos.dart';
 import 'ruta_pago_datos.dart';
+import 'tarifa_pago_datos.dart';
 
 abstract class ClientePagoDataSource {
   Future<List<Map<String, dynamic>>> lineasDisponibles();
@@ -14,7 +17,7 @@ abstract class ClientePagoDataSource {
     double monto = 0,
   });
 
-  Future<RutaPagoDetalle?> rutaDeLinea(int idLinea);
+  Future<RutaPagoDetalle?> rutaDeLinea(int idLinea, {bool esVuelta = false});
 }
 
 /// Registros que el cliente realiza desde la vista de rutas y desde el
@@ -85,7 +88,10 @@ class ClienteRegistroService implements ClientePagoDataSource {
   }
 
   @override
-  Future<RutaPagoDetalle?> rutaDeLinea(int idLinea) async {
+  Future<RutaPagoDetalle?> rutaDeLinea(
+    int idLinea, {
+    bool esVuelta = false,
+  }) async {
     _requireConfig();
     if (idLinea <= 0) throw ArgumentError('Selecciona una línea válida');
 
@@ -139,11 +145,72 @@ class ClienteRegistroService implements ClientePagoDataSource {
         .map((p) => Map<String, dynamic>.from(p as Map))
         .toList(growable: false);
 
-    return construirRutaPagoDetalle(
+    final detalle = construirRutaPagoDetalle(
       linea: linea,
       ruta: ruta,
       puntos: puntos,
       paradas: paradas,
+    );
+    if (detalle == null) return null;
+
+    final tarifa = await _tarifaDeLinea(
+      idLinea,
+      esVuelta: esVuelta,
+      distanciaRutaKm: detalle.distanciaKm,
+    );
+    return detalle.copyWith(tarifa: tarifa);
+  }
+
+  Future<TarifaViaje?> _tarifaDeLinea(
+    int idLinea, {
+    required bool esVuelta,
+    double? distanciaRutaKm,
+  }) async {
+    final filasTarifas = await _client
+        .from('tarifa')
+        .select(
+          'id_tarifa, tipo, monto, descripcion, activo, updated_at, '
+          'por_distancia, modo_distancia, precio_por_km, precio_ida, '
+          'precio_vuelta',
+        )
+        .eq('activo', true)
+        .order('id_tarifa');
+    if (filasTarifas.isEmpty) return null;
+
+    final filasOverrides = await _client
+        .from('tarifa_linea')
+        .select('id_linea, tipo, monto, descripcion, updated_at')
+        .eq('id_linea', idLinea);
+
+    final filaConfiguracion = await _client
+        .from('tarifa_linea_distancia')
+        .select(
+          'id_linea, por_distancia, modo_distancia, precio_por_km, '
+          'precio_ida, precio_vuelta, latitud_origen, longitud_origen, '
+          'latitud_destino, longitud_destino, distancia_ida_km, '
+          'distancia_vuelta_km',
+        )
+        .eq('id_linea', idLinea)
+        .maybeSingle();
+
+    return calcularTarifaViaje(
+      globales: filasTarifas
+          .map((fila) => TarifaGlobal.fromRow(Map<String, dynamic>.from(fila)))
+          .toList(growable: false),
+      overrides: filasOverrides
+          .map(
+            (fila) =>
+                TarifaLineaOverride.fromRow(Map<String, dynamic>.from(fila)),
+          )
+          .toList(growable: false),
+      idLinea: idLinea,
+      configuracionLinea: filaConfiguracion == null
+          ? null
+          : ConfigTarifaDistanciaLinea.fromRow(
+              Map<String, dynamic>.from(filaConfiguracion),
+            ),
+      distanciaRutaKm: distanciaRutaKm,
+      esVuelta: esVuelta,
     );
   }
 

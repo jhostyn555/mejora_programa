@@ -1,5 +1,7 @@
 import 'package:latlong2/latlong.dart' as latlng;
 
+import 'tarifa_pago_datos.dart';
+
 class RutaPagoDetalle {
   const RutaPagoDetalle({
     required this.nombreLinea,
@@ -13,6 +15,7 @@ class RutaPagoDetalle {
     required this.puntosTrazado,
     this.puntosParada = const [],
     this.descripcionTrazado = '',
+    this.tarifa,
   });
 
   final String nombreLinea;
@@ -26,8 +29,26 @@ class RutaPagoDetalle {
   final List<latlng.LatLng> puntosTrazado;
   final List<latlng.LatLng> puntosParada;
   final String descripcionTrazado;
+  final TarifaViaje? tarifa;
 
   int get cantidadParadas => paradas.length;
+
+  RutaPagoDetalle copyWith({TarifaViaje? tarifa}) {
+    return RutaPagoDetalle(
+      nombreLinea: nombreLinea,
+      nombreRuta: nombreRuta,
+      origen: origen,
+      destino: destino,
+      distanciaKm: distanciaKm,
+      distanciaTexto: distanciaTexto,
+      modo: modo,
+      paradas: paradas,
+      puntosTrazado: puntosTrazado,
+      puntosParada: puntosParada,
+      descripcionTrazado: descripcionTrazado,
+      tarifa: tarifa ?? this.tarifa,
+    );
+  }
 }
 
 RutaPagoDetalle? construirRutaPagoDetalle({

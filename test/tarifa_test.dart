@@ -1,10 +1,10 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:trufi/admin/tarifa.dart';
+import 'package:trufi/control/tarifas_linea/tarifa_linea_modelo.dart';
 
 void main() {
-  group('Tarifa.fromMap', () {
+  group('TarifaGlobal.fromRow', () {
     test('convierte una fila de Supabase con fecha ISO y monto decimal', () {
-      final tarifa = Tarifa.fromMap({
+      final tarifa = TarifaGlobal.fromRow({
         'id_tarifa': 1,
         'id': 1,
         'tipo': 'Normal',
@@ -12,7 +12,7 @@ void main() {
         'descripcion': 'Tarifa general',
         'activo': true,
         'updated_at': '2026-01-02T03:04:05Z',
-        'updatedAt': DateTime.utc(2026, 1, 2, 3, 4, 5),
+        'updatedAt': '2026-01-02T03:04:05Z',
       });
 
       expect(tarifa.id, 1);
@@ -20,11 +20,11 @@ void main() {
       expect(tarifa.monto, 3.5);
       expect(tarifa.descripcion, 'Tarifa general');
       expect(tarifa.activo, isTrue);
-      expect(tarifa.updatedAt, DateTime.utc(2026, 1, 2, 3, 4, 5));
+      expect(tarifa.updatedAt, '2026-01-02T03:04:05Z');
     });
 
-    test('acepta monto entero, tarifa inactiva y sin fecha de actualización', () {
-      final tarifa = Tarifa.fromMap({
+    test('acepta monto entero, tarifa inactiva y sin fecha', () {
+      final tarifa = TarifaGlobal.fromRow({
         'id_tarifa': 2,
         'tipo': 'Estudiante',
         'monto': 5,
@@ -36,7 +36,7 @@ void main() {
       expect(tarifa.id, 2);
       expect(tarifa.monto, 5.0);
       expect(tarifa.activo, isFalse);
-      expect(tarifa.updatedAt, isNull);
+      expect(tarifa.updatedAt, '');
     });
   });
 

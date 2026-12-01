@@ -11,6 +11,7 @@ import 'pago_datos.dart';
 import 'ruta_pago_datos.dart';
 import 'ruta_pago_resumen.dart';
 import 'selector_linea.dart';
+import 'tarifa_pago_datos.dart';
 import '../live_map/mapa_en_vivo_global.dart';
 
 const _centroPorDefecto = LatLng(-17.3988354, -66.1626903);
@@ -132,6 +133,7 @@ class _MetodoPagoScreenState extends State<MetodoPagoScreen> {
   LatLng? _miUbicacion;
   bool _ubicacionActiva = false;
   bool _modoVehiculos = false;
+  bool _esVuelta = false;
 
   @override
   void initState() {
@@ -186,7 +188,7 @@ class _MetodoPagoScreenState extends State<MetodoPagoScreen> {
   void _recargarRuta() {
     final idLinea = _idLinea;
     if (idLinea == null) return;
-    setState(() => _ruta = _servicio.rutaDeLinea(idLinea));
+    setState(() => _ruta = _servicio.rutaDeLinea(idLinea, esVuelta: _esVuelta));
   }
 
   Future<void> _siguiente() async {
@@ -199,6 +201,7 @@ class _MetodoPagoScreenState extends State<MetodoPagoScreen> {
     setState(() {
       _idLinea = idLinea;
       _modoVehiculos = false;
+      _esVuelta = false;
       _ruta = _servicio.rutaDeLinea(idLinea);
     });
     await widget.mapaEnVivo.establecerIdLinea(idLinea);
@@ -210,7 +213,17 @@ class _MetodoPagoScreenState extends State<MetodoPagoScreen> {
       _idLinea = null;
       _lineaSeleccionada = null;
       _modoVehiculos = false;
+      _esVuelta = false;
       _ruta = Future<RutaPagoDetalle?>.value(null);
+    });
+  }
+
+  void _cambiarVuelta(bool esVuelta) {
+    final idLinea = _idLinea;
+    if (idLinea == null || _esVuelta == esVuelta) return;
+    setState(() {
+      _esVuelta = esVuelta;
+      _ruta = _servicio.rutaDeLinea(idLinea, esVuelta: esVuelta);
     });
   }
 
@@ -337,6 +350,11 @@ class _MetodoPagoScreenState extends State<MetodoPagoScreen> {
                 child: SingleChildScrollView(
                   child: RutaPagoResumen(
                     detalle: detalle,
+                    esVuelta: _esVuelta,
+                    onCambiarVuelta:
+                        detalle.tarifa?.permiteElegirDireccion == true
+                        ? _cambiarVuelta
+                        : null,
                     onVerVehiculos: () => setState(() => _modoVehiculos = true),
                   ),
                 ),
@@ -425,6 +443,7 @@ class _MetodoPagoScreenState extends State<MetodoPagoScreen> {
                 position: vehiculo.posicion,
                 size: const Size(44, 44),
                 child: GestureDetector(
+                  key: Key('pagar-vehiculo-${vehiculo.idVehiculo}'),
                   onTap: () => _abrirPago(vehiculo.idVehiculo),
                   child: _MarcadorChofer(fase: fotograma),
                 ),
@@ -479,23 +498,45 @@ class _MetodoPagoScreenState extends State<MetodoPagoScreen> {
   }
 
   Future<void> _abrirPago(int idVehiculo) async {
-    if (_idLinea == null) return;
+    final idLinea = _idLinea;
+    if (idLinea == null) return;
+
+    TarifaViaje? tarifa;
+    try {
+      final detalle = await _servicio.rutaDeLinea(idLinea, esVuelta: _esVuelta);
+      tarifa = detalle?.tarifa;
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('No se pudo calcular la tarifa: $e')),
+      );
+      return;
+    }
+    if (!mounted) return;
+
     final metodo = await showModalBottomSheet<MetodoPago>(
       context: context,
       isScrollControlled: true,
-      builder: (_) => const _MetodoPagoSheet(),
+      builder: (_) => _MetodoPagoSheet(tarifa: tarifa),
     );
     if (metodo == null || !mounted) return;
 
     try {
       await _servicio.registrarPago(
-        idLinea: _idLinea!,
+        idLinea: idLinea,
         metodo: metodo,
         idVehiculo: idVehiculo,
+        monto: tarifa?.monto ?? 0,
       );
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Pago registrado correctamente')),
+        SnackBar(
+          content: Text(
+            tarifa == null
+                ? 'Pago registrado correctamente'
+                : 'Pago registrado: ${tarifa.montoTexto}',
+          ),
+        ),
       );
     } catch (e) {
       if (!mounted) return;
@@ -560,7 +601,9 @@ class _MarcadorCliente extends StatelessWidget {
 }
 
 class _MetodoPagoSheet extends StatefulWidget {
-  const _MetodoPagoSheet();
+  const _MetodoPagoSheet({required this.tarifa});
+
+  final TarifaViaje? tarifa;
 
   @override
   State<_MetodoPagoSheet> createState() => _MetodoPagoSheetState();
@@ -587,6 +630,40 @@ class _MetodoPagoSheetState extends State<_MetodoPagoSheet> {
             style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
           ),
           const SizedBox(height: 12),
+          Container(
+            key: const Key('pago-total'),
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: const Color(0xFFE8F1FF),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    const Expanded(child: Text('Total a pagar')),
+                    Text(
+                      widget.tarifa?.montoTexto ?? 'Sin tarifa configurada',
+                      key: const Key('pago-total-monto'),
+                      style: const TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ],
+                ),
+                if (widget.tarifa case final tarifa?) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    tarifa.detalleTexto,
+                    style: const TextStyle(color: Colors.black54, fontSize: 12),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
           RadioGroup<MetodoPago>(
             groupValue: _metodo,
             onChanged: (valor) {
@@ -611,9 +688,22 @@ class _MetodoPagoSheetState extends State<_MetodoPagoSheet> {
           ),
           const SizedBox(height: 12),
           FilledButton(
-            onPressed: () => Navigator.of(context).pop(_metodo),
+            key: const Key('pago-confirmar'),
+            onPressed: widget.tarifa == null
+                ? null
+                : () => Navigator.of(context).pop(_metodo),
             child: const Text('Confirmar pago'),
           ),
+          if (widget.tarifa == null) ...[
+            const SizedBox(height: 8),
+            Text(
+              'Esta línea no tiene una tarifa configurada. '
+              'Pide al administrador que la configure para poder pagar.',
+              key: const Key('pago-sin-tarifa'),
+              textAlign: TextAlign.center,
+              style: const TextStyle(color: Colors.black54, fontSize: 12),
+            ),
+          ],
         ],
       ),
     );

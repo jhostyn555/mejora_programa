@@ -1,7 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:trufi/admin/tarifa.dart';
 import 'package:trufi/admin/tarifas_screen.dart';
+import 'package:trufi/control/tarifas_linea/tarifa_distancia_modelo.dart';
+import 'package:trufi/control/tarifas_linea/tarifa_linea_modelo.dart';
+import 'package:trufi/control/tarifas_linea/tarifa_linea_repositorio.dart';
+import 'package:trufi/control/tarifas_linea/tarifas_por_linea_view.dart';
 
 class FakeTarifasRepositorio implements TarifasRepositorio {
   FakeTarifasRepositorio({List<Map<String, dynamic>>? filas})
@@ -29,11 +32,13 @@ class FakeTarifasRepositorio implements TarifasRepositorio {
     required String tipo,
     required double monto,
     String? descripcion,
+    ConfigTarifaDistancia? distancia,
   }) async {
     creaciones.add({
       'tipo': tipo,
       'monto': monto,
       'descripcion': descripcion,
+      if (distancia?.porDistancia ?? false) 'distancia': distancia,
     });
     _filas.add({
       'id_tarifa': _filas.length + 1,
@@ -43,6 +48,7 @@ class FakeTarifasRepositorio implements TarifasRepositorio {
       'descripcion': descripcion ?? '',
       'activo': true,
       'updated_at': '2026-01-02T03:04:05Z',
+      ...?distancia?.toRow(),
     });
   }
 
@@ -53,6 +59,7 @@ class FakeTarifasRepositorio implements TarifasRepositorio {
     String? tipo,
     String? descripcion,
     bool? activo,
+    ConfigTarifaDistancia? distancia,
   }) async {
     actualizaciones.add({
       'idTarifa': idTarifa,
@@ -60,6 +67,7 @@ class FakeTarifasRepositorio implements TarifasRepositorio {
       'tipo': tipo,
       'descripcion': descripcion,
       'activo': activo,
+      if (distancia?.porDistancia ?? false) 'distancia': distancia,
     });
     final indice = _filas.indexWhere(
       (f) => f['id_tarifa'] == idTarifa || f['id'] == idTarifa,
@@ -68,9 +76,10 @@ class FakeTarifasRepositorio implements TarifasRepositorio {
       _filas[indice] = {
         ..._filas[indice],
         'monto': monto,
-        if (tipo != null) 'tipo': tipo,
-        if (descripcion != null) 'descripcion': descripcion,
-        if (activo != null) 'activo': activo,
+        'tipo': ?tipo,
+        'descripcion': ?descripcion,
+        'activo': ?activo,
+        ...?distancia?.toRow(),
       };
     }
   }
@@ -82,6 +91,31 @@ class FakeTarifasRepositorio implements TarifasRepositorio {
       (f) => f['id_tarifa'] == idTarifa || f['id'] == idTarifa,
     );
   }
+}
+
+class FakeTarifasPorLineaRepositorio implements TarifasPorLineaRepositorio {
+  @override
+  Future<List<TarifaGlobal>> obtenerTarifasGlobales() async => const [];
+
+  @override
+  Future<List<LineaTarifa>> obtenerLineas() async => const [];
+
+  @override
+  Future<List<TarifaLineaOverride>> obtenerSobrescrituras({
+    int? idLinea,
+  }) async => const [];
+
+  @override
+  Future<List<ConfigTarifaDistanciaLinea>>
+  obtenerConfiguracionesDistancia() async => const [];
+
+  @override
+  Future<void> guardarCambios({
+    required int idLinea,
+    required List<TarifaLineaCambio> cambios,
+    required List<String> tiposRestablecer,
+    ConfigTarifaDistanciaLinea? distancia,
+  }) async {}
 }
 
 List<Map<String, dynamic>> filasDeTarifas() => [
@@ -122,7 +156,10 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
-          body: TarifasScreen(repositorio: repositorio),
+          body: TarifasScreen(
+            repositorio: repositorio,
+            tarifasPorLineaRepositorio: FakeTarifasPorLineaRepositorio(),
+          ),
         ),
       ),
     );
@@ -175,10 +212,7 @@ void main() {
     await abrirPantalla(tester, repositorio);
 
     await tocar(tester, find.byKey(const Key('tarifas-nueva')));
-    await tester.enterText(
-      find.byKey(const Key('tarifa-tipo')),
-      '  Normal  ',
-    );
+    await tester.enterText(find.byKey(const Key('tarifa-tipo')), '  Normal  ');
     await tester.enterText(find.byKey(const Key('tarifa-monto')), ' 3,50 ');
     await tester.enterText(
       find.byKey(const Key('tarifa-descripcion')),
@@ -187,11 +221,7 @@ void main() {
     await tocar(tester, find.byKey(const Key('tarifa-guardar')));
 
     expect(repositorio.creaciones, [
-      {
-        'tipo': 'Normal',
-        'monto': 3.5,
-        'descripcion': 'Tarifa general',
-      },
+      {'tipo': 'Normal', 'monto': 3.5, 'descripcion': 'Tarifa general'},
     ]);
     expect(repositorio.cargas, greaterThanOrEqualTo(2));
   });
@@ -203,10 +233,7 @@ void main() {
     await abrirPantalla(tester, repositorio);
 
     await tocar(tester, find.byKey(const Key('tarifas-editar-1')));
-    await tester.enterText(
-      find.byKey(const Key('tarifa-tipo')),
-      'Estudiante',
-    );
+    await tester.enterText(find.byKey(const Key('tarifa-tipo')), 'Estudiante');
     await tester.enterText(find.byKey(const Key('tarifa-monto')), '5,25');
     await tester.enterText(
       find.byKey(const Key('tarifa-descripcion')),
@@ -226,7 +253,9 @@ void main() {
     expect(repositorio.cargas, greaterThanOrEqualTo(2));
   });
 
-  testWidgets('el interruptor de activo llama actualizarTarifa', (tester) async {
+  testWidgets('el interruptor de activo llama actualizarTarifa', (
+    tester,
+  ) async {
     final repositorio = FakeTarifasRepositorio(filas: filasDeTarifas());
     await abrirPantalla(tester, repositorio);
 
@@ -278,5 +307,67 @@ void main() {
     expect(find.byKey(const Key('tarifas-lista')), findsOneWidget);
     expect(find.byKey(const Key('tarifas-item-1')), findsOneWidget);
     expect(repositorio.cargas, 2);
+  });
+
+  testWidgets('ofrece accesos a tarifas por línea y su historial', (
+    tester,
+  ) async {
+    final repositorio = FakeTarifasRepositorio(filas: filasDeTarifas());
+    await abrirPantalla(tester, repositorio);
+
+    expect(find.byKey(const Key('tarifas-por-linea')), findsOneWidget);
+    expect(find.byKey(const Key('tarifas-historial-lineas')), findsOneWidget);
+
+    await tocar(tester, find.byKey(const Key('tarifas-por-linea')));
+    expect(find.byType(TarifasPorLineaView), findsOneWidget);
+  });
+
+  testWidgets('crea una tarifa con precio por distancia', (tester) async {
+    final repositorio = FakeTarifasRepositorio(filas: filasDeTarifas());
+    await abrirPantalla(tester, repositorio);
+
+    await tocar(tester, find.byKey(const Key('tarifas-nueva')));
+    await tester.enterText(find.byKey(const Key('tarifa-tipo')), 'Normal');
+    await tester.enterText(find.byKey(const Key('tarifa-monto')), '3.50');
+
+    await tocar(tester, find.byKey(const Key('tarifa-por-distancia')));
+    await tester.ensureVisible(find.byKey(const Key('tarifa-precio-km')));
+    await tester.enterText(find.byKey(const Key('tarifa-precio-km')), '1,50');
+    await tester.pump();
+    await tocar(tester, find.byKey(const Key('tarifa-guardar')));
+
+    final distancia =
+        repositorio.creaciones.single['distancia'] as ConfigTarifaDistancia;
+    expect(distancia.porDistancia, isTrue);
+    expect(distancia.modo, ModoTarifaDistancia.basePorKm);
+    expect(distancia.precioPorKm, 1.5);
+
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('tarifas-distancia-4')),
+      200,
+    );
+    expect(find.byKey(const Key('tarifas-distancia-4')), findsOneWidget);
+  });
+
+  testWidgets('muestra la insignia de distancia de una tarifa existente', (
+    tester,
+  ) async {
+    final filas = filasDeTarifas();
+    filas[0] = {
+      ...filas[0],
+      'updated_at': '2026-01-05T08:00:00Z',
+      'por_distancia': true,
+      'modo_distancia': 'precios_direccion',
+      'precio_ida': 5,
+      'precio_vuelta': 6,
+    };
+    final repositorio = FakeTarifasRepositorio(filas: filas);
+    await abrirPantalla(tester, repositorio);
+
+    expect(find.byKey(const Key('tarifas-distancia-1')), findsOneWidget);
+    expect(
+      find.textContaining('Ida Bs. 5.00 · Vuelta Bs. 6.00'),
+      findsOneWidget,
+    );
   });
 }

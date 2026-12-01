@@ -1,16 +1,21 @@
 import 'package:flutter/material.dart';
 
 import 'ruta_pago_datos.dart';
+import 'tarifa_pago_datos.dart';
 
 class RutaPagoResumen extends StatelessWidget {
   const RutaPagoResumen({
     super.key,
     required this.detalle,
     required this.onVerVehiculos,
+    this.esVuelta = false,
+    this.onCambiarVuelta,
   });
 
   final RutaPagoDetalle detalle;
   final VoidCallback onVerVehiculos;
+  final bool esVuelta;
+  final ValueChanged<bool>? onCambiarVuelta;
 
   @override
   Widget build(BuildContext context) {
@@ -54,6 +59,26 @@ class RutaPagoResumen extends StatelessWidget {
               ],
             ),
             const SizedBox(height: 12),
+            if (detalle.tarifa case final tarifa?)
+              _TarifaPago(
+                tarifa: tarifa,
+                esVuelta: esVuelta,
+                onCambiarVuelta: onCambiarVuelta,
+              )
+            else
+              Container(
+                key: const Key('ruta-pago-tarifa-sin-config'),
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFF5F5F5),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: const Text(
+                  'Tarifa no configurada',
+                  style: TextStyle(color: Colors.grey),
+                ),
+              ),
+            const SizedBox(height: 12),
             if (detalle.paradas.isEmpty)
               const Text(
                 'Sin paradas registradas',
@@ -84,6 +109,80 @@ class RutaPagoResumen extends StatelessWidget {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+class _TarifaPago extends StatelessWidget {
+  const _TarifaPago({
+    required this.tarifa,
+    required this.esVuelta,
+    this.onCambiarVuelta,
+  });
+
+  final TarifaViaje tarifa;
+  final bool esVuelta;
+  final ValueChanged<bool>? onCambiarVuelta;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      key: const Key('ruta-pago-tarifa'),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: const Color(0xFFE8F1FF),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: const Color(0xFFBBD6FF)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              const Expanded(
+                child: Text(
+                  'Tarifa estimada',
+                  style: TextStyle(fontWeight: FontWeight.w600),
+                ),
+              ),
+              Text(
+                tarifa.montoTexto,
+                key: const Key('ruta-pago-tarifa-monto'),
+                style: const TextStyle(
+                  fontSize: 20,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text(
+            '${tarifa.detalleTexto} · ${tarifa.origenTexto}',
+            key: const Key('ruta-pago-tarifa-detalle'),
+            style: const TextStyle(color: Colors.black54, fontSize: 12),
+          ),
+          if (tarifa.permiteElegirDireccion) ...[
+            const SizedBox(height: 8),
+            SegmentedButton<bool>(
+              key: const Key('ruta-pago-tarifa-direccion'),
+              segments: const [
+                ButtonSegment(
+                  value: false,
+                  label: Text('Ida', key: Key('ruta-pago-tarifa-ida')),
+                ),
+                ButtonSegment(
+                  value: true,
+                  label: Text('Vuelta', key: Key('ruta-pago-tarifa-vuelta')),
+                ),
+              ],
+              selected: {esVuelta},
+              onSelectionChanged: onCambiarVuelta == null
+                  ? null
+                  : (seleccion) => onCambiarVuelta!(seleccion.first),
+            ),
+          ],
+        ],
       ),
     );
   }
