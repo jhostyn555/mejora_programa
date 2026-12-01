@@ -18,6 +18,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../services/transit_service.dart';
+import '../services/tarifa_service.dart';
 import '../utils/formatters.dart';
 import '../widgets/empty_state.dart';
 
@@ -33,6 +34,7 @@ class ControlSummaryTab extends StatefulWidget {
 
 class _ControlSummaryTabState extends State<ControlSummaryTab> {
   final TransitService _transit = TransitService();
+  final TarifaService _tarifa = TarifaService();
   Timer? _timer;
   DateTime? _lastUpdate;
   bool _loading = true;
@@ -47,6 +49,7 @@ class _ControlSummaryTabState extends State<ControlSummaryTab> {
   int _multasAnuladas = 0;
   double _totalPorCobrar = 0;
   int _avisosPublicados = 0;
+  List<Map<String, dynamic>> _tarifas = [];
 
   @override
   void initState() {
@@ -64,13 +67,14 @@ class _ControlSummaryTabState extends State<ControlSummaryTab> {
 
   Future<void> _load() async {
     try {
-      // Carga paralela de todas las metricas.
+      // Carga paralela de todas las metricas + tarifas.
       final results = await Future.wait<List<Map<String, dynamic>>>([
         _transit.activeVehicles(),
         _transit.allChoferes(),
         _transit.myManagedLines(),
         _transit.finesIssuedByMe(),
         _transit.myAvisos(),
+        _tarifa.tarifasActivas(),
       ]);
 
       final vehiculos = results[0];
@@ -78,6 +82,7 @@ class _ControlSummaryTabState extends State<ControlSummaryTab> {
       final lineas = results[2];
       final multas = results[3];
       final avisos = results[4];
+      final tarifas = results[5];
 
       // Calcular contadores de multas.
       int pendientes = 0, pagadas = 0, anuladas = 0;
@@ -109,6 +114,7 @@ class _ControlSummaryTabState extends State<ControlSummaryTab> {
         _multasAnuladas = anuladas;
         _totalPorCobrar = porCobrar;
         _avisosPublicados = avisos.length;
+        _tarifas = tarifas;
         _lastUpdate = DateTime.now();
         _loading = false;
         _error = null;
@@ -129,6 +135,22 @@ class _ControlSummaryTabState extends State<ControlSummaryTab> {
     final parsed = double.tryParse(v.toString());
     if (parsed != null && !parsed.isFinite) return null;
     return parsed;
+  }
+
+  /// Icono sugerido para cada tipo de tarifa.
+  IconData _iconoTipoTarifa(String tipo) {
+    switch (tipo) {
+      case 'normal':
+        return Icons.person;
+      case 'estudiante':
+        return Icons.school;
+      case 'tercera_edad':
+        return Icons.elderly;
+      case 'discapacidad':
+        return Icons.accessible;
+      default:
+        return Icons.price_change;
+    }
   }
 
   @override
@@ -238,6 +260,48 @@ class _ControlSummaryTabState extends State<ControlSummaryTab> {
             value: Formatters.bs(_totalPorCobrar),
             color: const Color(0xFFC62828),
           ),
+          const SizedBox(height: 24),
+          // Seccion de tarifas.
+          const _SectionTitle(title: 'Tarifas vigentes'),
+          const SizedBox(height: 12),
+          if (_tarifas.isEmpty)
+            const Card(
+              child: ListTile(
+                leading: Icon(Icons.price_change, color: Colors.grey),
+                title: Text('Sin tarifas configuradas'),
+                subtitle: Text(
+                  'El administrador debe crear tarifas en el panel de admin.',
+                ),
+              ),
+            )
+          else
+            ..._tarifas.map((t) {
+              final tipo = (t['tipo'] as String?) ?? 'normal';
+              final monto = _toDouble(t['monto']) ?? 0;
+              final descripcion =
+                  (t['descripcion'] as String?) ?? '';
+              return Card(
+                child: ListTile(
+                  leading: Icon(
+                    _iconoTipoTarifa(tipo),
+                    color: const Color(0xFF00838F),
+                  ),
+                  title: Text(
+                    '${tipo[0].toUpperCase()}${tipo.substring(1)}',
+                    style: const TextStyle(fontWeight: FontWeight.w600),
+                  ),
+                  subtitle: descripcion.isEmpty ? null : Text(descripcion),
+                  trailing: Text(
+                    Formatters.bs(monto),
+                    style: const TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.bold,
+                      color: Color(0xFF00838F),
+                    ),
+                  ),
+                ),
+              );
+            }),
           const SizedBox(height: 16),
           if (_error != null)
             Card(

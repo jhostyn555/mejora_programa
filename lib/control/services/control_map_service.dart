@@ -25,6 +25,9 @@ class ControlMapService {
   /// Tabla: ruta_linea (lectura pública para authenticated/anon).
   /// Campos: id_ruta_linea, id_ruta, id_linea, sentido, orden, punto_tipo,
   ///         nombre, latitud, longitud.
+  ///
+  /// Nota: devuelve TODAS las rutas de la línea mezcladas. Para dibujar
+  /// rutas individuales (como hace el admin), usa [puntosDeRuta] en su lugar.
   Future<List<Map<String, dynamic>>> routePointsForLine(int idLinea) async {
     final rows = await _client
         .from('ruta_linea')
@@ -32,6 +35,40 @@ class ControlMapService {
         .eq('id_linea', idLinea)
         .order('sentido', ascending: true)
         .order('orden', ascending: true);
+    return rows.map((r) => Map<String, dynamic>.from(r)).toList();
+  }
+
+  /// Devuelve la lista de rutas de una línea (metadata, sin puntos).
+  ///
+  /// Tabla: ruta. Cada fila trae:
+  ///   id_ruta, id_linea, nombre_ruta, descripcion_trazado, activo.
+  ///
+  /// Replica `SupabaseRutaAlternaStore.fetchRutas` del admin pero filtrado
+  /// por id_linea en lugar de traer todas.
+  Future<List<Map<String, dynamic>>> rutasDeLinea(int idLinea) async {
+    final rows = await _client
+        .from('ruta')
+        .select('id_ruta, id_linea, nombre_ruta, descripcion_trazado, activo')
+        .eq('id_linea', idLinea)
+        .order('id_ruta');
+    return rows.map((r) => Map<String, dynamic>.from(r)).toList();
+  }
+
+  /// Devuelve los puntos de UNA ruta específica (filtrado por id_ruta).
+  ///
+  /// Tabla: ruta_linea. Replica `SupabaseRutaAlternaStore.fetchPuntosRuta`.
+  /// Esto permite dibujar rutas individuales como hace el admin, en lugar
+  /// de mezclar todas las rutas de una línea en una sola polyline.
+  Future<List<Map<String, dynamic>>> puntosDeRuta(int idRuta) async {
+    final rows = await _client
+        .from('ruta_linea')
+        .select(
+          'id_ruta_linea, id_ruta, id_linea, sentido, orden, punto_tipo, '
+          'nombre, latitud, longitud',
+        )
+        .eq('id_ruta', idRuta)
+        .order('sentido')
+        .order('orden');
     return rows.map((r) => Map<String, dynamic>.from(r)).toList();
   }
 
