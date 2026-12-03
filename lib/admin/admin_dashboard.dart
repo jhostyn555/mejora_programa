@@ -1,5 +1,10 @@
 import 'package:fl_chart/fl_chart.dart';
+import 'dart:convert';
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
+import 'file_download.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../auth/auth_service.dart';
 import 'admin_service.dart';
@@ -37,9 +42,11 @@ enum AdminMenu {
   rutasAlternas,
   usuarios,
   historiales,
+  comentariosLinea,
   reportes,
   avisos,
   tarifas,
+  multas,
 }
 
 /// Panel administrativo unificado con menú lateral (NavigationDrawer).
@@ -48,6 +55,19 @@ class AdminDashboard extends StatefulWidget {
 
   @override
   State<AdminDashboard> createState() => _AdminDashboardState();
+}
+
+class _SectionTitleAdmin extends StatelessWidget {
+  const _SectionTitleAdmin({required this.title});
+  final String title;
+  @override
+  Widget build(BuildContext context) {
+    return Row(children: [
+      Text(title, style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.bold)),
+      const SizedBox(width: 8),
+      const Expanded(child: Divider()),
+    ]);
+  }
 }
 
 class _AdminDashboardState extends State<AdminDashboard> {
@@ -75,6 +95,11 @@ class _AdminDashboardState extends State<AdminDashboard> {
   List<Map<String, dynamic>> _lineasConChoferes = [];
   List<Map<String, dynamic>> _diasTransitados = [];
   List<Map<String, dynamic>> _multasPorLinea = [];
+  List<Map<String, dynamic>> _multasAdmin = [];
+  int? _lineaMultasSeleccionadaId;
+  String _estadoMultaFiltro = 'todas';
+  bool _loadingMultasAdmin = false;
+  int? _lineaComentariosSeleccionadaId;
 
   // Filtro de línea para usuarios, historiales y reportes
   AppRole? _filtroRolUsuarios;
@@ -190,6 +215,21 @@ class _AdminDashboardState extends State<AdminDashboard> {
   Future<void> _loadMultasPorLinea() async {
     final multas = await _service.multasPorLinea();
     if (mounted) setState(() => _multasPorLinea = multas);
+  }
+
+  Future<void> _loadMultasAdmin({int? idLinea}) async {
+    final target = idLinea ?? _lineaMultasSeleccionadaId;
+    if (target == null) {
+      if (mounted) setState(() => _multasAdmin = []);
+      return;
+    }
+    if (mounted) setState(() => _loadingMultasAdmin = true);
+    try {
+      final multas = await _service.multasPorLinea(idLinea: target);
+      if (mounted) setState(() => _multasAdmin = multas);
+    } finally {
+      if (mounted) setState(() => _loadingMultasAdmin = false);
+    }
   }
 
   // -------------------------------------------------------------------------
@@ -1376,47 +1416,84 @@ class _AdminDashboardState extends State<AdminDashboard> {
   Widget _historialesScreen() {
     return Column(
       children: [
-        // Dropdown para filtrar por línea
+        // Dropdown para filtrar por linea + exportar historial completo
         Padding(
           padding: const EdgeInsets.fromLTRB(24, 16, 24, 8),
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-            decoration: BoxDecoration(
-              color: Colors.grey[900],
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(color: Colors.grey[700]!),
-            ),
-            child: DropdownButtonHideUnderline(
-              child: DropdownButton<int>(
-                value: _filtroLineaHistorial,
-                hint: const Text(
-                  'Seleccionar línea para filtrar historiales',
-                  style: TextStyle(color: Colors.grey, fontSize: 14),
+          child: Wrap(
+            spacing: 12,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+                decoration: BoxDecoration(
+                  color: Colors.grey[900],
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: Colors.grey[700]!),
                 ),
-                items: [
-                  const DropdownMenuItem<int>(
-                    value: null,
-                    child: Text(
-                      'Todas las líneas',
-                      style: TextStyle(fontSize: 14),
-                    ),
+                child: DropdownButtonHideUnderline(
+                  child: DropdownButton<int>(
+                    value: _filtroLineaHistorial,
+                    hint: const Text('Seleccionar linea para filtrar historiales', style: TextStyle(color: Colors.grey, fontSize: 14)),
+                    items: [
+                      const DropdownMenuItem<int>(value: null, child: Text('Todas las lineas', style: TextStyle(fontSize: 14))),
+                      ..._lineasDropdown.map((l) => DropdownMenuItem<int>(value: l['id_linea'] as int, child: Text(l['nombre_linea'] as String, style: const TextStyle(fontSize: 14)))),
+                    ],
+                    onChanged: (val) => setState(() => _filtroLineaHistorial = val),
+                    dropdownColor: Colors.grey[850],
+                    style: const TextStyle(color: Colors.white, fontSize: 14),
+                    icon: const Icon(Icons.arrow_drop_down, color: Colors.grey),
                   ),
-                  ..._lineasDropdown.map(
-                    (l) => DropdownMenuItem<int>(
-                      value: l['id_linea'] as int,
-                      child: Text(
-                        l['nombre_linea'] as String,
-                        style: const TextStyle(fontSize: 14),
-                      ),
-                    ),
-                  ),
-                ],
-                onChanged: (val) => setState(() => _filtroLineaHistorial = val),
-                dropdownColor: Colors.grey[850],
-                style: const TextStyle(color: Colors.white, fontSize: 14),
-                icon: const Icon(Icons.arrow_drop_down, color: Colors.grey),
+                ),
               ),
-            ),
+              PopupMenuButton<String>(
+                enabled: _filtroLineaHistorial != null,
+                tooltip: _filtroLineaHistorial == null ? 'Selecciona una linea primero' : 'Exportar historial completo de la linea',
+                onSelected: (formato) async {
+                  final idLinea = _filtroLineaHistorial;
+                  if (idLinea == null) return;
+                  final nombreLinea = (_lineasDropdown.firstWhere(
+                    (l) => l['id_linea'] == idLinea,
+                    orElse: () => {'nombre_linea': 'linea_$idLinea'},
+                  )['nombre_linea'] as String?) ?? 'linea_$idLinea';
+                  try {
+                    final historiales = await _service.getHistorialesPorLinea(idLinea);
+                    final filas = historiales.map((h) => <String, dynamic>{
+                      'Linea': h['linea_nombre'] ?? nombreLinea,
+                      'Placa': h['placa'] ?? 'N/A',
+                      'Transportista': h['transportista'] ?? 'Sin asignar',
+                      'Ruta': h['ruta_nombre'] ?? 'N/A',
+                      'Inicio': _formatoFecha(h['fecha_inicio'] as String?),
+                      'Fin': _formatoFecha(h['fecha_fin'] as String?),
+                      'Pasajeros': h['cantidad_pasajeros'] ?? '',
+                      'Descripcion': h['descripcion_cambio'] ?? '',
+                    }).toList();
+                    final base = 'historial_${nombreLinea.replaceAll(RegExp(r"[^a-zA-Z0-9_-]"), "_")}';
+                    if (formato == 'pdf') {
+                      await _exportarFilasPdf(base, filas);
+                    } else {
+                      await _exportarFilasExcel(base, filas);
+                    }
+                    if (!mounted) return;
+                    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Historial de $nombreLinea exportado (${formato.toUpperCase()})')));
+                  } catch (e) {
+                    if (!mounted) return;
+                    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Error al exportar: $e')));
+                  }
+                },
+                itemBuilder: (_) => const [
+                  PopupMenuItem(value: 'pdf', child: Text('Exportar historial PDF')),
+                  PopupMenuItem(value: 'excel', child: Text('Exportar historial Excel')),
+                ],
+                child: IgnorePointer(
+                  child: FilledButton.icon(
+                    onPressed: _filtroLineaHistorial == null ? null : () {},
+                    icon: const Icon(Icons.download),
+                    label: const Text('Exportar historial linea'),
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
         const Divider(height: 1),
@@ -1461,33 +1538,90 @@ class _AdminDashboardState extends State<AdminDashboard> {
                         final pasajeros = h['cantidad_pasajeros'] as int?;
                         final descripcion = h['descripcion_cambio'] as String?;
 
+                        void mostrarDetalleHistorial() {
+                          showDialog<void>(
+                            context: context,
+                            builder: (ctx) => AlertDialog(
+                              title: Text('$lineaNombre - $placa'),
+                              content: SingleChildScrollView(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Text('Transportista: $transportista'),
+                                    Text('Ruta: $rutaNombre'),
+                                    Text('Inicio: ${_formatoFecha(inicio)}'),
+                                    Text('Fin: ${_formatoFecha(fin)}'),
+                                    Text('Pasajeros: ${pasajeros ?? 'N/A'}'),
+                                    const SizedBox(height: 8),
+                                    const Text('Descripcion:', style: TextStyle(fontWeight: FontWeight.w600)),
+                                    Text((descripcion == null || descripcion.isEmpty) ? 'Sin descripcion' : descripcion),
+                                  ],
+                                ),
+                              ),
+                              actions: [TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Cerrar'))],
+                            ),
+                          );
+                        }
+
+                        Future<void> exportarHistorial(String formato) async {
+                          final row = <String, dynamic>{
+                            'Linea': lineaNombre,
+                            'Placa': placa,
+                            'Transportista': transportista,
+                            'Ruta': rutaNombre,
+                            'Inicio': _formatoFecha(inicio),
+                            'Fin': _formatoFecha(fin),
+                            'Pasajeros': pasajeros ?? '',
+                            'Descripcion': descripcion ?? '',
+                          };
+                          try {
+                            if (formato == 'pdf') {
+                              await _exportarFilasPdf('historial_linea', [row]);
+                            } else {
+                              await _exportarFilasExcel('historial_linea', [row]);
+                            }
+                            if (!mounted) return;
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(content: Text('Exportación ${formato.toUpperCase()} descargada')),
+                            );
+                          } catch (e) {
+                            if (!mounted) return;
+                            ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Error al exportar: $e')));
+                          }
+                        }
+
                         return Card(
                           margin: const EdgeInsets.only(bottom: 12),
                           child: ListTile(
-                            leading: const Icon(
-                              Icons.directions_bus,
-                              color: Colors.blue,
-                            ),
-                            title: Text('$lineaNombre • $placa'),
+                            leading: const Icon(Icons.directions_bus, color: Colors.blue),
+                            title: Text('$lineaNombre - $placa'),
                             subtitle: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text('Transportista: $transportista'),
                                 Text('Ruta: $rutaNombre'),
                                 Text('Inicio: ${_formatoFecha(inicio)}'),
-                                if (fin != null)
-                                  Text('Fin: ${_formatoFecha(fin)}'),
-                                if (pasajeros != null)
-                                  Text('Pasajeros: $pasajeros'),
-                                if (descripcion != null &&
-                                    descripcion.isNotEmpty)
-                                  Text(descripcion),
+                                if (fin != null) Text('Fin: ${_formatoFecha(fin)}'),
+                                if (pasajeros != null) Text('Pasajeros: $pasajeros'),
+                                if (descripcion != null && descripcion.isNotEmpty) Text(descripcion),
                               ],
                             ),
-                            trailing: const Icon(Icons.chevron_right),
+                            trailing: PopupMenuButton<String>(
+                              tooltip: 'Opciones',
+                              onSelected: (value) {
+                                if (value == 'detalle') mostrarDetalleHistorial();
+                                if (value == 'pdf') exportarHistorial('pdf');
+                                if (value == 'excel') exportarHistorial('excel');
+                              },
+                              itemBuilder: (_) => const [
+                                PopupMenuItem(value: 'detalle', child: Text('Mostrar más detalles')),
+                                PopupMenuItem(value: 'pdf', child: Text('Exportar PDF')),
+                                PopupMenuItem(value: 'excel', child: Text('Exportar Excel')),
+                              ],
+                            ),
                           ),
-                        );
-                      },
+                        );                      },
                     );
                   },
                 ),
@@ -1516,6 +1650,267 @@ class _AdminDashboardState extends State<AdminDashboard> {
     } catch (_) {
       return iso;
     }
+  }
+
+  // -------------------------------------------------------------------------
+  // Comentarios por linea (calificaciones de choferes) - estilo panel control
+  // -------------------------------------------------------------------------
+
+  Future<Map<String, dynamic>> _cargarComentariosLinea(int idLinea) async {
+    final client = Supabase.instance.client;
+    final vehiculos = await client.from('vehiculo').select('id_chofer').eq('id_linea', idLinea).eq('activo', true);
+    final choferIds = (vehiculos as List).map((v) => (v as Map)['id_chofer']).whereType<int>().toSet().toList();
+    if (choferIds.isEmpty) return {'choferes': <Map<String, dynamic>>[], 'mias': <Map<String, dynamic>>[]};
+
+    final choferes = await client.from('chofer').select('id_chofer, licencia, id_persona').inFilter('id_chofer', choferIds);
+    final personaIds = choferes.map((c) => (c as Map)['id_persona']).whereType<int>().toSet().toList();
+    final personas = personaIds.isEmpty
+        ? <dynamic>[]
+        : await client.from('persona').select('id_persona, nombre, ci').inFilter('id_persona', personaIds);
+    final personaById = <int, Map<String, dynamic>>{
+      for (final p in personas)
+        if ((p as Map)['id_persona'] is int) p['id_persona'] as int: Map<String, dynamic>.from(p),
+    };
+
+    final calificaciones = await client
+        .from('calificacion_chofer')
+        .select('id_calificacion, id_chofer, id_control, estrellas, comentario, fecha_hora')
+        .inFilter('id_chofer', choferIds)
+        .order('fecha_hora', ascending: false);
+    final calList = (calificaciones as List).map((e) => Map<String, dynamic>.from(e as Map)).toList();
+    final calByChofer = <int, List<Map<String, dynamic>>>{};
+    for (final m in calList) {
+      final id = m['id_chofer'];
+      if (id is int) calByChofer.putIfAbsent(id, () => []).add(m);
+    }
+
+    final result = <Map<String, dynamic>>[];
+    for (final c in choferes as List) {
+      final cm = Map<String, dynamic>.from(c as Map);
+      final idChofer = cm['id_chofer'] as int?;
+      if (idChofer == null) continue;
+      final persona = personaById[cm['id_persona']] ?? const {};
+      final cals = calByChofer[idChofer] ?? const [];
+      final promedio = cals.isEmpty ? 0.0 : cals.map((e) => (e['estrellas'] as num? ?? 0).toDouble()).reduce((a, b) => a + b) / cals.length;
+      result.add({
+        'id_chofer': idChofer,
+        'nombre': persona['nombre'] ?? 'Chofer #$idChofer',
+        'ci': persona['ci'] ?? '',
+        'licencia': cm['licencia'] ?? '',
+        'promedio': promedio,
+        'total': cals.length,
+      });
+    }
+    result.sort((a, b) => (b['promedio'] as double).compareTo(a['promedio'] as double));
+    return {'choferes': result, 'mias': calList};
+  }
+
+  Widget _comentariosLineaScreen() {
+    final lineas = _lineasDropdown;
+    return Padding(
+      padding: const EdgeInsets.all(24),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        const Text('Calificaciones por linea', style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold)),
+        const SizedBox(height: 8),
+        const Text('Selecciona una linea para ver choferes, promedios y calificaciones emitidas.', style: TextStyle(color: Colors.grey)),
+        const SizedBox(height: 16),
+        if (_lineaComentariosSeleccionadaId == null)
+          Expanded(
+            child: lineas.isEmpty
+                ? const Center(child: Text('No hay lineas disponibles'))
+                : ListView.builder(
+                    itemCount: lineas.length,
+                    itemBuilder: (context, index) {
+                      final linea = lineas[index];
+                      final idLinea = linea['id_linea'] as int?;
+                      final nombre = (linea['nombre_linea'] as String?) ?? 'Linea';
+                      return Card(
+                        child: ListTile(
+                          leading: CircleAvatar(child: Text(nombre.isNotEmpty ? nombre[0].toUpperCase() : 'L')),
+                          title: Text(nombre),
+                          subtitle: const Text('Ver calificaciones de choferes'),
+                          trailing: const Icon(Icons.chevron_right),
+                          onTap: idLinea == null ? null : () => setState(() => _lineaComentariosSeleccionadaId = idLinea),
+                        ),
+                      );
+                    },
+                  ),
+          )
+        else ...[
+          Wrap(spacing: 12, runSpacing: 12, crossAxisAlignment: WrapCrossAlignment.center, children: [
+            OutlinedButton.icon(onPressed: () => setState(() => _lineaComentariosSeleccionadaId = null), icon: const Icon(Icons.arrow_back), label: const Text('Ver lineas')),
+            DropdownButton<int>(
+              value: _lineaComentariosSeleccionadaId,
+              items: lineas.where((l) => l['id_linea'] is int).map((l) => DropdownMenuItem<int>(value: l['id_linea'] as int, child: Text((l['nombre_linea'] as String?) ?? 'Linea'))).toList(),
+              onChanged: (id) { if (id != null) setState(() => _lineaComentariosSeleccionadaId = id); },
+            ),
+          ]),
+          const SizedBox(height: 16),
+          Expanded(
+            child: FutureBuilder<Map<String, dynamic>>(
+              future: _cargarComentariosLinea(_lineaComentariosSeleccionadaId!),
+              builder: (context, snapshot) {
+                if (snapshot.connectionState == ConnectionState.waiting) return const Center(child: CircularProgressIndicator());
+                if (snapshot.hasError) return Center(child: Text('Error: ${snapshot.error}'));
+                final data = snapshot.data ?? const {};
+                final choferes = (data['choferes'] as List?)?.cast<Map<String, dynamic>>() ?? const [];
+                final mias = (data['mias'] as List?)?.cast<Map<String, dynamic>>() ?? const [];
+                return ListView(padding: const EdgeInsets.only(bottom: 12), children: [
+                  const _SectionTitleAdmin(title: 'Choferes y promedios'),
+                  const SizedBox(height: 8),
+                  if (choferes.isEmpty)
+                    const Card(child: ListTile(leading: Icon(Icons.people_outline), title: Text('No hay choferes registrados en esta linea.')))
+                  else
+                    ...choferes.map((c) {
+                      final promedio = (c['promedio'] as double?) ?? 0.0;
+                      final total = (c['total'] as int?) ?? 0;
+                      final nombre = (c['nombre'] as String?) ?? 'Chofer';
+                      return Card(
+                        child: ListTile(
+                          leading: CircleAvatar(child: Text(nombre.isNotEmpty ? nombre.substring(0, 1).toUpperCase() : 'C')),
+                          title: Text(nombre),
+                          subtitle: total == 0
+                              ? const Text('Sin calificaciones')
+                              : Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    ...List.generate(5, (i) => Icon(
+                                      i < promedio.round() ? Icons.star : Icons.star_border,
+                                      size: 18, color: Colors.amber[700],
+                                    )),
+                                    const SizedBox(width: 8),
+                                    Text(promedio.toStringAsFixed(1)),
+                                  ],
+                                ),
+                          trailing: total > 0 ? Chip(label: Text('$total')) : null,
+                        ),
+                      );
+                    }),
+                  const SizedBox(height: 24),
+                  const _SectionTitleAdmin(title: 'Calificaciones emitidas'),
+                  const SizedBox(height: 8),
+                  if (mias.isEmpty)
+                    const Card(child: ListTile(leading: Icon(Icons.star_border), title: Text('No hay calificaciones para esta linea.')))
+                  else
+                    ...mias.map((m) {
+                      final estrellas = (m['estrellas'] as num? ?? 0).toInt().clamp(0, 5);
+                      final comentario = (m['comentario'] as String?) ?? '';
+                      final fecha = _formatoFecha(m['fecha_hora'] as String?);
+                      return Card(
+                        child: ListTile(
+                          leading: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: List.generate(5, (i) => Icon(
+                              i < estrellas ? Icons.star : Icons.star_border,
+                              size: 18, color: Colors.amber[700],
+                            )),
+                          ),
+                          title: Text('Chofer #${m['id_chofer']}'),
+                          subtitle: Text(comentario.isEmpty ? 'Sin comentario - $fecha' : '$comentario - $fecha', maxLines: 2, overflow: TextOverflow.ellipsis),
+                        ),
+                      );
+                    }),
+                ]);
+              },
+            ),
+          ),
+        ],
+      ]),
+    );
+  }
+
+  // -------------------------------------------------------------------------
+  // Multas
+  // -------------------------------------------------------------------------
+
+  Widget _multasScreen() {
+    final lineas = _lineasDropdown;
+    final multasFiltradas = _estadoMultaFiltro == 'todas'
+        ? _multasAdmin
+        : _multasAdmin.where((m) => (m['estado'] as String? ?? 'pendiente') == _estadoMultaFiltro).toList();
+    return Padding(
+      padding: const EdgeInsets.all(24),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        const Text('Multas por linea', style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold)),
+        const SizedBox(height: 8),
+        const Text('Selecciona primero una linea para ver las multas registradas.', style: TextStyle(color: Colors.grey)),
+        const SizedBox(height: 16),
+        if (_lineaMultasSeleccionadaId == null)
+          Expanded(
+            child: lineas.isEmpty
+                ? const Center(child: Text('No hay lineas disponibles'))
+                : ListView.builder(
+                    itemCount: lineas.length,
+                    itemBuilder: (context, index) {
+                      final linea = lineas[index];
+                      final idLinea = linea['id_linea'] as int?;
+                      final nombre = (linea['nombre_linea'] as String?) ?? 'Linea';
+                      return Card(
+                        child: ListTile(
+                          leading: CircleAvatar(child: Text(nombre.isNotEmpty ? nombre[0].toUpperCase() : 'L')),
+                          title: Text(nombre),
+                          subtitle: const Text('Ver multas de esta linea'),
+                          trailing: const Icon(Icons.chevron_right),
+                          onTap: idLinea == null ? null : () async {
+                            setState(() { _lineaMultasSeleccionadaId = idLinea; _estadoMultaFiltro = 'todas'; });
+                            await _loadMultasAdmin(idLinea: idLinea);
+                          },
+                        ),
+                      );
+                    },
+                  ),
+          )
+        else ...[
+          Wrap(spacing: 12, runSpacing: 12, crossAxisAlignment: WrapCrossAlignment.center, children: [
+            OutlinedButton.icon(onPressed: () => setState(() { _lineaMultasSeleccionadaId = null; _multasAdmin = []; _estadoMultaFiltro = 'todas'; }), icon: const Icon(Icons.arrow_back), label: const Text('Ver lineas')),
+            DropdownButton<int>(
+              value: _lineaMultasSeleccionadaId,
+              items: lineas.where((l) => l['id_linea'] is int).map((l) => DropdownMenuItem<int>(value: l['id_linea'] as int, child: Text((l['nombre_linea'] as String?) ?? 'Linea'))).toList(),
+              onChanged: (id) async { if (id == null) return; setState(() { _lineaMultasSeleccionadaId = id; _estadoMultaFiltro = 'todas'; }); await _loadMultasAdmin(idLinea: id); },
+            ),
+            DropdownButton<String>(
+              value: _estadoMultaFiltro,
+              items: const [DropdownMenuItem(value: 'todas', child: Text('Todos los estados')), DropdownMenuItem(value: 'pendiente', child: Text('Pendiente')), DropdownMenuItem(value: 'pagada', child: Text('Pagada')), DropdownMenuItem(value: 'anulada', child: Text('Anulada'))],
+              onChanged: (v) => setState(() => _estadoMultaFiltro = v ?? 'todas'),
+            ),
+            IconButton(tooltip: 'Recargar', onPressed: () => _loadMultasAdmin(), icon: const Icon(Icons.refresh)),
+          ]),
+          const SizedBox(height: 16),
+          Expanded(
+            child: _loadingMultasAdmin
+                ? const Center(child: CircularProgressIndicator())
+                : multasFiltradas.isEmpty
+                    ? const Center(child: Text('No hay multas para esta linea.'))
+                    : ListView.builder(
+                        itemCount: multasFiltradas.length,
+                        itemBuilder: (context, index) {
+                          final m = multasFiltradas[index];
+                          final nombreLinea = (m['nombre_linea'] as String?) ?? 'Linea';
+                          final placa = (m['placa'] as String?) ?? 'N/A';
+                          final chofer = (m['nombre_chofer'] as String?) ?? 'Sin asignar';
+                          final monto = (m['monto'] as num? ?? 0).toDouble();
+                          final estado = (m['estado'] as String?) ?? 'pendiente';
+                          final fecha = _formatoFecha(m['fecha_hora'] as String?);
+                          final colorEstado = estado == 'pagada' ? Colors.green : estado == 'anulada' ? Colors.red : Colors.orange;
+                          return Card(
+                            child: ListTile(
+                              leading: const Icon(Icons.gavel),
+                              title: Text('$nombreLinea - $placa'),
+                              subtitle: Text('Chofer: $chofer\n$fecha  •  Bs. ${monto.toStringAsFixed(2)}'),
+                              isThreeLine: true,
+                              trailing: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                                decoration: BoxDecoration(color: colorEstado.withValues(alpha: 0.2), borderRadius: BorderRadius.circular(12)),
+                                child: Text(estado.toUpperCase(), style: TextStyle(color: colorEstado, fontSize: 10, fontWeight: FontWeight.bold)),
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+          ),
+        ],
+      ]),
+    );
   }
 
   // -------------------------------------------------------------------------
@@ -1714,9 +2109,224 @@ class _AdminDashboardState extends State<AdminDashboard> {
     );
   }
 
-  String _lineaReporte(Map<String, dynamic> fila) {
+    String _lineaReporte(Map<String, dynamic> fila) {
     final lineas = (fila['lineas'] as String?)?.trim() ?? '';
-    return lineas.isEmpty ? 'Sin línea' : lineas;
+    return lineas.isEmpty ? 'Sin linea' : lineas;
+  }
+
+  String _htmlEscape(Object? value) {
+    return '${value ?? ''}'
+        .replaceAll('&', '&amp;')
+        .replaceAll('<', '&lt;')
+        .replaceAll('>', '&gt;')
+        .replaceAll('"', '&quot;');
+  }
+
+  Future<void> _exportarFilasExcel(String nombreBase, List<Map<String, dynamic>> filas) async {
+    final headers = filas.isEmpty ? <String>['Mensaje'] : filas.first.keys.toList();
+    final rows = filas.isEmpty ? [<String, dynamic>{'Mensaje': 'Sin datos'}] : filas;
+    final now = DateTime.now();
+    final fecha = '${now.day.toString().padLeft(2, '0')}/${now.month.toString().padLeft(2, '0')}/${now.year} ${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
+    final buf = StringBuffer();
+    buf.writeln('<html><head><meta charset="UTF-8"><style>');
+    buf.writeln('body{font-family:Arial,sans-serif;margin:24px;color:#1f2937;}');
+    buf.writeln('.header{background:#1d4ed8;color:#fff;padding:16px 20px;border-radius:10px 10px 0 0;}');
+    buf.writeln('.header h1{margin:0;font-size:22px;} .header p{margin:4px 0 0;font-size:12px;opacity:.9;}');
+    buf.writeln('table{border-collapse:collapse;width:100%;font-size:12px;}');
+    buf.writeln('th{background:#dbeafe;color:#1e3a8a;padding:10px;border:1px solid #93c5fd;text-align:left;}');
+    buf.writeln('td{padding:8px 10px;border:1px solid #bfdbfe;} tr:nth-child(even){background:#eff6ff;}');
+    buf.writeln('.footer{margin-top:12px;font-size:11px;color:#6b7280;}');
+    buf.writeln('</style></head><body>');
+    buf.writeln('<div class="header"><h1>Historial de linea</h1><p>Exportado: $fecha</p></div>');
+    buf.writeln('<table><thead><tr>');
+    for (final h in headers) { buf.write('<th>${_htmlEscape(h)}</th>'); }
+    buf.writeln('</tr></thead><tbody>');
+    for (final fila in rows) {
+      buf.write('<tr>');
+      for (final h in headers) { buf.write('<td>${_htmlEscape(fila[h])}</td>'); }
+      buf.writeln('</tr>');
+    }
+    buf.writeln('</tbody></table><div class="footer">Trufi Admin - Reporte generado automaticamente</div></body></html>');
+    final bytes = Uint8List.fromList(utf8.encode(buf.toString()));
+    await downloadFile(bytes, '${nombreBase}_${now.millisecondsSinceEpoch}.xls', 'application/vnd.ms-excel');
+  }
+
+  String _pdfSafe(String input) {
+    const repl = {
+      'á':'a','é':'e','í':'i','ó':'o','ú':'u','Á':'A','É':'E','Í':'I','Ó':'O','Ú':'U',
+      'ñ':'n','Ñ':'N','ü':'u','Ü':'U','¿':'?','¡':'!','–':'-','—':'-','•':'-','“':'"','”':'"','‘':"'",'’':"'",'°':'o','ª':'a','º':'o',
+    };
+    final buf = StringBuffer();
+    for (final r in input.runes) {
+      final ch = String.fromCharCode(r);
+      if (repl.containsKey(ch)) { buf.write(repl[ch]); continue; }
+      if (r >= 32 && r <= 126) { buf.write(ch); continue; }
+      if (r == 10 || r == 13 || r == 9) { buf.write(' '); continue; }
+      buf.write('?');
+    }
+    return buf.toString();
+  }
+
+  String _pdfEsc(String s) => _pdfSafe(s).replaceAll('\\', '\\\\').replaceAll('(', '\\(').replaceAll(')', '\\)');
+
+  List<String> _pdfWrap(String text, int maxChars) {
+    final clean = _pdfSafe(text).replaceAll(RegExp(r'\s+'), ' ').trim();
+    if (clean.isEmpty) return ['-'];
+    final words = clean.split(' ');
+    final lines = <String>[];
+    var current = '';
+    for (final word in words) {
+      if (word.length > maxChars) {
+        if (current.isNotEmpty) { lines.add(current); current = ''; }
+        for (var i = 0; i < word.length; i += maxChars) {
+          lines.add(word.substring(i, i + maxChars > word.length ? word.length : i + maxChars));
+        }
+        continue;
+      }
+      final candidate = current.isEmpty ? word : '$current $word';
+      if (candidate.length <= maxChars) {
+        current = candidate;
+      } else {
+        lines.add(current);
+        current = word;
+      }
+    }
+    if (current.isNotEmpty) lines.add(current);
+    return lines.isEmpty ? ['-'] : lines;
+  }
+
+  Future<void> _exportarFilasPdf(String nombreBase, List<Map<String, dynamic>> filas) async {
+    final headers = filas.isEmpty ? <String>['Mensaje'] : filas.first.keys.toList();
+    final rows = filas.isEmpty ? [<String, dynamic>{'Mensaje': 'Sin datos'}] : filas;
+    final now = DateTime.now();
+    final fecha = '${now.day.toString().padLeft(2, '0')}/${now.month.toString().padLeft(2, '0')}/${now.year} ${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
+
+    const pageW = 842.0; // A4 landscape
+    const pageH = 595.0;
+    const margin = 28.0;
+    const tableW = pageW - margin * 2;
+    const fontSize = 8.0;
+    const lineH = 10.0;
+    const cellPadX = 3.0;
+    const cellPadY = 4.0;
+
+    // Column widths weighted by header/content length
+    final weights = headers.map((h) {
+      var w = h.length;
+      for (final row in rows.take(30)) {
+        final l = '${row[h] ?? ''}'.length;
+        if (l > w) w = l;
+      }
+      return w.clamp(8, 60);
+    }).toList();
+    final totalW = weights.fold<int>(0, (a, b) => a + b);
+    final colWs = weights.map((w) => tableW * w / totalW).toList();
+
+    final pages = <List<String>>[];
+    List<String> ops = [];
+
+    void drawHeader(double yTop) {
+      ops.addAll(['q','0.11 0.31 0.85 rg','$margin ${(yTop - 34).toStringAsFixed(1)} $tableW 34 re','f','Q']);
+      ops.addAll(['BT','/F1 14 Tf','1 1 1 rg','${(margin + 10).toStringAsFixed(1)} ${(yTop - 14).toStringAsFixed(1)} Td','(${_pdfEsc('Historial de Linea')}) Tj','ET']);
+      ops.addAll(['BT','/F1 8 Tf','1 1 1 rg','${(margin + 10).toStringAsFixed(1)} ${(yTop - 27).toStringAsFixed(1)} Td','(${_pdfEsc('Exportado: $fecha  |  Registros: ${rows.length}')}) Tj','ET']);
+    }
+
+    void drawTableHeader(double y) {
+      ops.addAll(['q','0.86 0.92 0.99 rg','$margin ${(y - 16).toStringAsFixed(1)} $tableW 16 re','f','Q']);
+      var x = margin;
+      for (var i = 0; i < headers.length; i++) {
+        final cw = colWs[i];
+        final maxChars = ((cw - cellPadX * 2) / 4.6).floor().clamp(4, 60);
+        final label = _pdfEsc(headers[i]).length > maxChars ? _pdfEsc(headers[i]).substring(0, maxChars) : _pdfEsc(headers[i]);
+        ops.addAll(['BT','/F1 7 Tf','0.12 0.23 0.54 rg','${(x + cellPadX).toStringAsFixed(1)} ${(y - 11).toStringAsFixed(1)} Td','($label) Tj','ET']);
+        x += cw;
+      }
+    }
+
+    void newPage({bool withTableHeader = true}) {
+      if (ops.isNotEmpty) pages.add(ops);
+      ops = [];
+      drawHeader(pageH - margin);
+      if (withTableHeader) drawTableHeader(pageH - margin - 42);
+    }
+
+    newPage();
+    var y = pageH - margin - 42 - 16;
+    const bottom = 34.0;
+
+    for (var r = 0; r < rows.length; r++) {
+      final fila = rows[r];
+      // wrap each cell
+      final cellLines = <List<String>>[];
+      var maxLines = 1;
+      for (var i = 0; i < headers.length; i++) {
+        final cw = colWs[i];
+        final maxChars = ((cw - cellPadX * 2) / 4.6).floor().clamp(4, 80);
+        final lines = _pdfWrap('${fila[headers[i]] ?? ''}', maxChars);
+        cellLines.add(lines);
+        if (lines.length > maxLines) maxLines = lines.length;
+      }
+      final rowH = maxLines * lineH + cellPadY * 2;
+      if (y - rowH < bottom) {
+        newPage();
+        y = pageH - margin - 42 - 16;
+      }
+      if (r.isEven) {
+        ops.addAll(['q','0.95 0.97 1 rg','$margin ${(y - rowH).toStringAsFixed(1)} $tableW ${rowH.toStringAsFixed(1)} re','f','Q']);
+      }
+      // row border
+      ops.addAll(['q','0.85 0.88 0.92 RG','0.5 w','$margin ${(y - rowH).toStringAsFixed(1)} $tableW ${rowH.toStringAsFixed(1)} re','S','Q']);
+      var x = margin;
+      for (var i = 0; i < headers.length; i++) {
+        final cw = colWs[i];
+        final lines = cellLines[i];
+        for (var li = 0; li < lines.length; li++) {
+          final ty = y - cellPadY - fontSize - li * lineH;
+          ops.addAll(['BT','/F1 ${fontSize.toStringAsFixed(0)} Tf','0.12 0.16 0.23 rg','${(x + cellPadX).toStringAsFixed(1)} ${ty.toStringAsFixed(1)} Td','(${_pdfEsc(lines[li])}) Tj','ET']);
+        }
+        x += cw;
+      }
+      y -= rowH;
+    }
+
+    // footer per page
+    if (ops.isNotEmpty) pages.add(ops);
+    for (var p = 0; p < pages.length; p++) {
+      pages[p].addAll(['BT','/F1 7 Tf','0.42 0.45 0.50 rg','$margin 18 Td','(${_pdfEsc('Trufi Admin - Pagina ${p + 1} de ${pages.length}')}) Tj','ET']);
+    }
+
+    final objects = <List<int>>[];
+    final pageObjIds = <int>[];
+    final contentObjIds = <int>[];
+    final pagesObjId = 2;
+    var nextId = 3;
+    // reserve page and content object ids
+    for (var i = 0; i < pages.length; i++) { pageObjIds.add(nextId++); contentObjIds.add(nextId++); }
+    final fontObjId = nextId++;
+
+    objects.add(latin1.encode('1 0 obj << /Type /Catalog /Pages $pagesObjId 0 R >> endobj\n'));
+    final kids = pageObjIds.map((id) => '$id 0 R').join(' ');
+    objects.add(latin1.encode('$pagesObjId 0 obj << /Type /Pages /Kids [$kids] /Count ${pages.length} >> endobj\n'));
+
+    for (var i = 0; i < pages.length; i++) {
+      final content = pages[i].join('\n');
+      final contentBytes = latin1.encode(content);
+      objects.add(latin1.encode('${pageObjIds[i]} 0 obj << /Type /Page /Parent $pagesObjId 0 R /MediaBox [0 0 ${pageW.toStringAsFixed(0)} ${pageH.toStringAsFixed(0)}] /Contents ${contentObjIds[i]} 0 R /Resources << /Font << /F1 $fontObjId 0 R >> >> >> endobj\n'));
+      objects.add(latin1.encode('${contentObjIds[i]} 0 obj << /Length ${contentBytes.length} >> stream\n') + contentBytes + latin1.encode('\nendstream endobj\n'));
+    }
+    objects.add(latin1.encode('$fontObjId 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj\n'));
+
+    final out = BytesBuilder();
+    out.add(latin1.encode('%PDF-1.4\n'));
+    final offsets = <int>[0];
+    for (final obj in objects) { offsets.add(out.length); out.add(obj); }
+    final xrefStart = out.length;
+    out.add(latin1.encode('xref\n0 ${objects.length + 1}\n0000000000 65535 f \n'));
+    for (var i = 1; i < offsets.length; i++) {
+      out.add(latin1.encode('${offsets[i].toString().padLeft(10, '0')} 00000 n \n'));
+    }
+    out.add(latin1.encode('trailer << /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n$xrefStart\n%%EOF'));
+    await downloadFile(out.toBytes(), '${nombreBase}_${now.millisecondsSinceEpoch}.pdf', 'application/pdf');
   }
 
   // -------------------------------------------------------------------------
@@ -1908,9 +2518,11 @@ class _AdminDashboardState extends State<AdminDashboard> {
       AdminMenu.rutasAlternas: RutaHistorialScreen(),
       AdminMenu.usuarios: _usuariosScreen(),
       AdminMenu.historiales: _historialesScreen(),
+      AdminMenu.comentariosLinea: _comentariosLineaScreen(),
       AdminMenu.reportes: _reportesScreen(),
       AdminMenu.avisos: _avisosScreen(),
       AdminMenu.tarifas: const TarifasScreen(),
+      AdminMenu.multas: _multasScreen(),
     };
 
     return Scaffold(
@@ -2015,6 +2627,12 @@ class _AdminDashboardState extends State<AdminDashboard> {
             'Reportes',
           ),
           _menuItem(
+            AdminMenu.comentariosLinea,
+            Icons.rate_review_outlined,
+            Icons.rate_review,
+            'Comentarios por línea',
+          ),
+          _menuItem(
             AdminMenu.avisos,
             Icons.announcement_outlined,
             Icons.announcement,
@@ -2025,6 +2643,12 @@ class _AdminDashboardState extends State<AdminDashboard> {
             Icons.attach_money_outlined,
             Icons.attach_money,
             'Tarifas',
+          ),
+          _menuItem(
+            AdminMenu.multas,
+            Icons.gavel_outlined,
+            Icons.gavel,
+            'Multas',
           ),
           const Divider(thickness: 1),
           Builder(
