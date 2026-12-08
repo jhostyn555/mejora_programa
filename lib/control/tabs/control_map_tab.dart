@@ -33,6 +33,7 @@ import '../widgets/vehicle_detail_sheet.dart';
 import '../widgets/route_polyline_builder.dart';
 import '../widgets/rutas_alternas_dialog.dart';
 import '../services/control_map_service.dart';
+import '../services/control_scope_service.dart';
 import '../../services/transit_service.dart';
 
 class ControlMapTab extends StatefulWidget {
@@ -44,6 +45,7 @@ class ControlMapTab extends StatefulWidget {
 
 class _ControlMapTabState extends State<ControlMapTab> {
   final TransitService _transit = TransitService();
+  final ControlScopeService _scope = ControlScopeService();
   final ControlMapService _mapService = ControlMapService();
   final MapController _mapController = MapController();
 
@@ -90,7 +92,7 @@ class _ControlMapTabState extends State<ControlMapTab> {
       // Cargar todo en paralelo: líneas, vehículos, y por cada línea
       // sus paradas y checkpoints.
       final lines = await _transit.myManagedLines();
-      final vehicles = await _transit.activeVehicles();
+      final vehicles = await _scope.activeVehicles();
 
       // Cargar paradas y checkpoints de cada línea en paralelo.
       final geometriaFutures = lines.map((line) async {
@@ -409,7 +411,7 @@ class _ControlMapTabState extends State<ControlMapTab> {
   /// Refresca manualmente los vehículos (botón "Actualizar").
   Future<void> _refrescarVehiculos() async {
     try {
-      final vehicles = await _transit.activeVehicles();
+      final vehicles = await _scope.activeVehicles();
       final vehicleMarkers = <Marker>[];
       for (final v in vehicles) {
         final lat = _toDouble(v['latitud']);

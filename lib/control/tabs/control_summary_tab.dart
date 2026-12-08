@@ -18,6 +18,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../services/transit_service.dart';
+import '../services/control_scope_service.dart';
 import '../services/tarifa_service.dart';
 import '../utils/formatters.dart';
 import '../widgets/empty_state.dart';
@@ -34,6 +35,7 @@ class ControlSummaryTab extends StatefulWidget {
 
 class _ControlSummaryTabState extends State<ControlSummaryTab> {
   final TransitService _transit = TransitService();
+  final ControlScopeService _scope = ControlScopeService();
   final TarifaService _tarifa = TarifaService();
   Timer? _timer;
   DateTime? _lastUpdate;
@@ -69,8 +71,8 @@ class _ControlSummaryTabState extends State<ControlSummaryTab> {
     try {
       // Carga paralela de todas las metricas + tarifas.
       final results = await Future.wait<List<Map<String, dynamic>>>([
-        _transit.activeVehicles(),
-        _transit.allChoferes(),
+        _scope.activeVehicles(),
+        _scope.choferes(),
         _transit.myManagedLines(),
         _transit.finesIssuedByMe(),
         _transit.myAvisos(),
