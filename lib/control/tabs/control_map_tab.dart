@@ -1,10 +1,26 @@
 // lib/control/tabs/control_map_tab.dart
 //
-// Pestaña principal del mapa de Control: muestra en vivo los vehículos
-// activos de las líneas gestionadas, con realtime vía
-// TransitService.watchActiveVehicles().
-
-import 'dart:async';
+// Pestaña del mapa de Control.
+//
+// v19 - Arquitectura SIMPLIFICADA para garantizar cero bloqueos:
+//   - ELIMINADO el stream realtime (watchActiveVehicles) del mapa.
+//     El stream causaba reconstrucciones del FlutterMap que bloqueaban
+//     los gestos (zoom, pan) en web, incluso con ValueNotifier y
+//     widgets separados. flutter_map en web no maneja bien los updates.
+//   - Ahora el mapa es ESTÁTICO: carga paradas, checkpoints, rutas y
+//     vehículos una sola vez al abrir la pestaña. No hay reconstrucciones
+//     automáticas.
+//   - Botón "Actualizar vehículos" para refrescar manualmente.
+//   - Los vehículos en tiempo real se ven en la pestaña "Vehículos"
+//     (lista) y en el resumen (contador).
+//   - Al seleccionar una línea: solo se actualizan los layers via
+//     ValueNotifier, sin tocar el FlutterMap.
+//
+// Ventajas:
+//   - Cero bloqueos de gestos.
+//   - Carga rápida (sin subscripción a stream).
+//   - Comportamiento predecible.
+//   - El usuario controla cuándo actualizar.
 
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
@@ -15,10 +31,11 @@ import '../widgets/empty_state.dart';
 import '../widgets/vehicle_marker.dart';
 import '../widgets/vehicle_detail_sheet.dart';
 import '../widgets/route_polyline_builder.dart';
+import '../widgets/rutas_alternas_dialog.dart';
 import '../services/control_map_service.dart';
+import '../services/control_scope_service.dart';
 import '../../services/transit_service.dart';
 
-/// Pestaña del mapa con vehículos en vivo y rutas de las líneas gestionadas.
 class ControlMapTab extends StatefulWidget {
   const ControlMapTab({super.key});
 
@@ -28,172 +45,428 @@ class ControlMapTab extends StatefulWidget {
 
 class _ControlMapTabState extends State<ControlMapTab> {
   final TransitService _transit = TransitService();
+  final ControlScopeService _scope = ControlScopeService();
   final ControlMapService _mapService = ControlMapService();
   final MapController _mapController = MapController();
 
-  // Mapa id_vehiculo -> registro completo con nombre_linea/nombre_chofer.
-  final Map<int, Map<String, dynamic>> _vehicles = {};
+  // === ESTADO INMUTABLE después de carga inicial ===
+  // Estos campos se cargan UNA SOLA VEZ al abrir la pestaña.
+  // Después de eso, el widget NO hace setState automáticamente.
+  // Solo setState cuando el usuario presiona "Actualizar".
+  List<Map<String, dynamic>> _lineas = [];
+  final Map<int, List<Map<String, dynamic>>> _rutasPorLinea = {};
+  final Map<int, List<Polyline>> _polylinesPorRuta = {};
+  final Map<int, Set<int>> _rutasActivasPorLinea = {};
+  final Map<int, List<Marker>> _paradasPorLinea = {};
+  final Map<int, List<Marker>> _checkpointsPorLinea = {};
+  final List<Marker> _vehicleMarkers = [];
 
-  // Polylines de las rutas de las líneas gestionadas.
-  final List<Polyline> _routePolylines = [];
+  // === LAYERS ACTIVOS (se actualizan via setState solo al seleccionar línea) ===
+  // Estos se reconstruyen solo cuando el usuario cambia la selección.
+  List<Polyline> _routePolylines = const [];
+  List<Marker> _stopMarkers = const [];
+  List<Marker> _checkpointMarkers = const [];
 
-  // Paradas (marcadores azules) y checkpoints (marcadores rojos).
-  final List<Marker> _stopMarkers = [];
-  final List<Marker> _checkpointMarkers = [];
-
-  StreamSubscription<List<Map<String, dynamic>>>? _sub;
-  bool _loading = true;
+  // Estado UI mínimo.
+  Map<String, dynamic>? _lineaSeleccionada;
+  bool _cargando = true;
+  bool _cargandoRutas = false;
   String? _error;
-  int? _selectedVehicleId;
 
   @override
   void initState() {
     super.initState();
-    _bootstrap();
+    _cargarTodo();
   }
 
   @override
   void dispose() {
-    _sub?.cancel();
     _mapController.dispose();
     super.dispose();
   }
 
-  Future<void> _bootstrap() async {
+  /// Carga TODO una sola vez: líneas, paradas, checkpoints, vehículos.
+  /// Sin subscripción a stream. Sin actualizaciones automáticas.
+  Future<void> _cargarTodo() async {
     try {
-      // 1) Cargar líneas gestionadas.
+      // Cargar todo en paralelo: líneas, vehículos, y por cada línea
+      // sus paradas y checkpoints.
       final lines = await _transit.myManagedLines();
-      // 2) Cargar vehículos activos con nombres (RPC active_vehicles).
-      final initial = await _transit.activeVehicles();
-      // 3) Cargar rutas y paradas para cada línea gestionada.
-      await _loadRoutesAndStops(lines);
+      final vehicles = await _scope.activeVehicles();
+
+      // Cargar paradas y checkpoints de cada línea en paralelo.
+      final geometriaFutures = lines.map((line) async {
+        final idLinea = line['id_linea'];
+        final idLineaInt =
+            idLinea is int ? idLinea : int.tryParse('$idLinea');
+        if (idLineaInt == null) return;
+
+        try {
+          final results = await Future.wait([
+            _mapService.stopsForLine(idLineaInt),
+            _mapService.checkpointsForLine(idLineaInt),
+          ]);
+          final stopsRaw = results[0];
+          final checkpointsRaw = results[1];
+
+          final stopMarkers = <Marker>[];
+          for (final s in stopsRaw) {
+            final lat = _toDouble(s['latitud']);
+            final lng = _toDouble(s['longitud']);
+            if (lat == null || lng == null) continue;
+            if (!lat.isFinite || !lng.isFinite) continue;
+            if (lat < -90 || lat > 90 || lng < -180 || lng > 180) continue;
+            final nombre = (s['nombre'] as String?) ?? 'Parada';
+            stopMarkers.add(Marker(
+              point: LatLng(lat, lng),
+              width: 30,
+              height: 30,
+              child: Tooltip(
+                message: nombre,
+                child: const Icon(
+                  Icons.place,
+                  color: Color(0xFF1976D2),
+                  size: 24,
+                ),
+              ),
+            ));
+          }
+
+          final checkpointMarkers = <Marker>[];
+          for (final c in checkpointsRaw) {
+            final lat = _toDouble(c['latitud']);
+            final lng = _toDouble(c['longitud']);
+            if (lat == null || lng == null) continue;
+            if (!lat.isFinite || !lng.isFinite) continue;
+            if (lat < -90 || lat > 90 || lng < -180 || lng > 180) continue;
+            final nombre = (c['nombre'] as String?) ?? 'Punto de control';
+            checkpointMarkers.add(Marker(
+              point: LatLng(lat, lng),
+              width: 30,
+              height: 30,
+              child: Tooltip(
+                message: nombre,
+                child: const Icon(
+                  Icons.flag,
+                  color: Color(0xFFD32F2F),
+                  size: 24,
+                ),
+              ),
+            ));
+          }
+
+          _paradasPorLinea[idLineaInt] = stopMarkers;
+          _checkpointsPorLinea[idLineaInt] = checkpointMarkers;
+        } catch (_) {}
+      }).toList();
+      await Future.wait(geometriaFutures);
+
+      // Cargar markers de vehículos (estáticos, una sola vez).
+      final vehicleMarkers = <Marker>[];
+      for (final v in vehicles) {
+        final lat = _toDouble(v['latitud']);
+        final lng = _toDouble(v['longitud']);
+        if (lat == null || lng == null) continue;
+        if (!lat.isFinite || !lng.isFinite) continue;
+        final placa = (v['placa'] as String?) ?? '—';
+        final activo = v['activo'] == true;
+        vehicleMarkers.add(Marker(
+          point: LatLng(lat, lng),
+          width: 80,
+          height: 40,
+          child: VehicleMarker(
+            placa: placa,
+            selected: false,
+            online: activo,
+            onTap: () => _showVehicleDetail(v),
+          ),
+        ));
+      }
 
       if (!mounted) return;
       setState(() {
-        _vehicles
+        _lineas = lines;
+        _vehicleMarkers
           ..clear()
-          ..addEntries(
-            initial.map((v) {
-              final id = v['id_vehiculo'];
-              final key = id is int ? id : int.tryParse('$id') ?? -1;
-              return MapEntry(key, v);
-            }),
-          );
-        _loading = false;
+          ..addAll(vehicleMarkers);
+        _cargando = false;
       });
 
-      // 4) Suscribirse al stream realtime para actualizar lat/lng.
-      _sub = _transit.watchActiveVehicles().listen(
-        (rows) => _onVehicleUpdate(rows),
-        onError: (e) {
-          if (mounted) setState(() => _error = '$e');
-        },
-      );
+      // Mostrar todo por defecto.
+      _actualizarLayers();
     } catch (e) {
       if (mounted) {
         setState(() {
           _error = '$e';
-          _loading = false;
+          _cargando = false;
         });
       }
     }
   }
 
-  Future<void> _loadRoutesAndStops(List<Map<String, dynamic>> lines) async {
-    _routePolylines.clear();
-    _stopMarkers.clear();
-    _checkpointMarkers.clear();
+  /// Actualiza los layers activos según la línea seleccionada.
+  /// Hace setState, pero SOLO se llama cuando el usuario cambia la
+  /// selección o presiona actualizar. Nunca automático.
+  void _actualizarLayers() {
+    final nuevasPolylines = <Polyline>[];
+    final nuevasParadas = <Marker>[];
+    final nuevosCheckpoints = <Marker>[];
 
-    for (final line in lines) {
-      final idLinea = line['id_linea'];
+    if (_lineaSeleccionada == null) {
+      _paradasPorLinea.forEach((_, markers) => nuevasParadas.addAll(markers));
+      _checkpointsPorLinea
+          .forEach((_, markers) => nuevosCheckpoints.addAll(markers));
+    } else {
+      final idLinea = _lineaSeleccionada!['id_linea'];
       final idLineaInt =
           idLinea is int ? idLinea : int.tryParse('$idLinea');
-      if (idLineaInt == null) continue;
+      if (idLineaInt != null) {
+        nuevasParadas.addAll(_paradasPorLinea[idLineaInt] ?? []);
+        nuevosCheckpoints.addAll(_checkpointsPorLinea[idLineaInt] ?? []);
 
-      try {
-        final points = await _mapService.routePointsForLine(idLineaInt);
-        if (points.isNotEmpty) {
-          _routePolylines.addAll(buildRoutePolylines(points));
+        final activas = _rutasActivasPorLinea[idLineaInt] ?? <int>{};
+        for (final idRuta in activas) {
+          final polylines = _polylinesPorRuta[idRuta];
+          if (polylines != null) {
+            nuevasPolylines.addAll(polylines);
+          }
         }
-        final stops = await _mapService.stopsForLine(idLineaInt);
-        for (final s in stops) {
-          final lat = _toDouble(s['latitud']);
-          final lng = _toDouble(s['longitud']);
-          if (lat == null || lng == null) continue;
-          if (!lat.isFinite || !lng.isFinite) continue;
-          if (lat < -90 || lat > 90 || lng < -180 || lng > 180) continue;
-          _stopMarkers.add(Marker(
-            point: LatLng(lat, lng),
-            width: 24,
-            height: 24,
-            child: const Icon(
-              Icons.place,
-              color: Color(0xFF1976D2),
-              size: 20,
+      }
+    }
+
+    setState(() {
+      _routePolylines = nuevasPolylines;
+      _stopMarkers = nuevasParadas;
+      _checkpointMarkers = nuevosCheckpoints;
+    });
+  }
+
+  Future<List<Map<String, dynamic>>> _ensureRutasDeLinea(
+      int idLineaInt) async {
+    if (_rutasPorLinea.containsKey(idLineaInt)) {
+      return _rutasPorLinea[idLineaInt]!;
+    }
+    final rutas = await _mapService.rutasDeLinea(idLineaInt);
+    _rutasPorLinea[idLineaInt] = rutas;
+
+    if (!_rutasActivasPorLinea.containsKey(idLineaInt)) {
+      _rutasActivasPorLinea[idLineaInt] = rutas
+          .map((r) {
+            final id = r['id_ruta'];
+            return id is int ? id : int.tryParse('$id') ?? -1;
+          })
+          .where((id) => id > 0)
+          .toSet();
+    }
+    return rutas;
+  }
+
+  Future<void> _ensurePuntosDeRuta(int idRuta) async {
+    if (_polylinesPorRuta.containsKey(idRuta)) return;
+
+    try {
+      final puntos = await _mapService.puntosDeRuta(idRuta);
+      if (puntos.isEmpty) {
+        _polylinesPorRuta[idRuta] = [];
+        return;
+      }
+      _polylinesPorRuta[idRuta] = _buildPolylinesPorRuta(puntos);
+    } catch (_) {
+      _polylinesPorRuta[idRuta] = [];
+    }
+  }
+
+  List<Polyline> _buildPolylinesPorRuta(List<Map<String, dynamic>> puntos) {
+    final bySentido = <String, List<Map<String, dynamic>>>{};
+    for (final p in puntos) {
+      final s = (p['sentido'] as String?) ?? 'ida';
+      bySentido.putIfAbsent(s, () => []).add(p);
+    }
+
+    final polylines = <Polyline>[];
+    bySentido.forEach((sentido, list) {
+      final pts = pointsToLatLng(list);
+      if (pts.isEmpty) return;
+      polylines.add(Polyline(
+        points: pts,
+        color: sentido == 'ida'
+            ? const Color(0xFF1565C0)
+            : const Color(0xFFEF6C00),
+        strokeWidth: 5.0,
+        borderColor: Colors.white,
+        borderStrokeWidth: 1.5,
+      ));
+    });
+    return polylines;
+  }
+
+  Future<void> _cargarRutasDeLineaSeleccionada() async {
+    if (_lineaSeleccionada == null) return;
+    final idLinea = _lineaSeleccionada!['id_linea'];
+    final idLineaInt =
+        idLinea is int ? idLinea : int.tryParse('$idLinea');
+    if (idLineaInt == null) return;
+
+    setState(() => _cargandoRutas = true);
+    try {
+      final rutas = await _ensureRutasDeLinea(idLineaInt);
+      final activas = _rutasActivasPorLinea[idLineaInt] ?? <int>{};
+      await Future.wait(
+        rutas.map((r) {
+          final idRuta = r['id_ruta'];
+          final idRutaInt =
+              idRuta is int ? idRuta : int.tryParse('$idRuta') ?? -1;
+          if (idRutaInt <= 0 || !activas.contains(idRutaInt)) {
+            return Future.value();
+          }
+          return _ensurePuntosDeRuta(idRutaInt);
+        }),
+      );
+      _actualizarLayers();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Error al cargar rutas: $e')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _cargandoRutas = false);
+    }
+  }
+
+  Future<void> _abrirRutasAlternas() async {
+    if (_lineaSeleccionada == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Selecciona una línea primero.')),
+      );
+      return;
+    }
+    final idLinea = _lineaSeleccionada!['id_linea'];
+    final idLineaInt =
+        idLinea is int ? idLinea : int.tryParse('$idLinea') ?? 0;
+    final rutasActivasActual =
+        _rutasActivasPorLinea[idLineaInt] ?? <int>{};
+
+    final rutas = await _ensureRutasDeLinea(idLineaInt);
+    if (!mounted) return;
+
+    final result = await showDialog<SeleccionRutas>(
+      context: context,
+      builder: (_) => RutasAlternasDialog(
+        linea: _lineaSeleccionada!,
+        rutasActivasInicial: rutasActivasActual,
+        rutasPrecargadas: rutas,
+      ),
+    );
+
+    if (result != null && mounted) {
+      _rutasActivasPorLinea[idLineaInt] = result.rutasActivas;
+      await Future.wait(
+        result.rutasActivas.map(_ensurePuntosDeRuta),
+      );
+      _actualizarLayers();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              result.rutasActivas.isEmpty
+                  ? 'Ninguna ruta seleccionada.'
+                  : '${result.rutasActivas.length} ruta(s) visible(s).',
             ),
-          ));
-        }
-        final checkpoints = await _mapService.checkpointsForLine(idLineaInt);
-        for (final c in checkpoints) {
-          final lat = _toDouble(c['latitud']);
-          final lng = _toDouble(c['longitud']);
-          if (lat == null || lng == null) continue;
-          if (!lat.isFinite || !lng.isFinite) continue;
-          if (lat < -90 || lat > 90 || lng < -180 || lng > 180) continue;
-          _checkpointMarkers.add(Marker(
-            point: LatLng(lat, lng),
-            width: 24,
-            height: 24,
-            child: const Icon(
-              Icons.flag,
-              color: Color(0xFFD32F2F),
-              size: 20,
-            ),
-          ));
-        }
-      } catch (_) {
-        // Si una línea falla (sin datos, sin permisos), continuamos con la siguiente.
-        continue;
+          ),
+        );
       }
     }
   }
 
-  void _onVehicleUpdate(List<Map<String, dynamic>> rows) {
-    if (!mounted) return;
+  /// Cuando el usuario selecciona una línea en el dropdown.
+  /// Hace setState para actualizar _lineaSeleccionada, lo cual reconstruye
+  /// el widget. PERO ahora el FlutterMap es completamente estático (sin
+  /// stream), así que la reconstrucción es rápida y no bloquea los gestos.
+  void _onLineaChanged(Map<String, dynamic>? linea) async {
     setState(() {
-      for (final r in rows) {
-        final id = r['id_vehiculo'];
-        final key = id is int ? id : int.tryParse('$id') ?? -1;
-        if (key < 0) continue;
-        final existing = _vehicles[key];
-        if (existing != null) {
-          // Conservar nombre_linea/nombre_chofer (el stream no los trae).
-          existing['latitud'] = r['latitud'];
-          existing['longitud'] = r['longitud'];
-          existing['activo'] = r['activo'];
-        } else {
-          // Vehículo nuevo que no estaba en la carga inicial.
-          _vehicles[key] = Map<String, dynamic>.from(r)
-            ..putIfAbsent('nombre_linea', () => null)
-            ..putIfAbsent('nombre_chofer', () => null);
+      _lineaSeleccionada = linea;
+    });
+    _actualizarLayers();
+
+    if (linea != null) {
+      await _cargarRutasDeLineaSeleccionada();
+      final idLinea = linea['id_linea'];
+      final idLineaInt =
+          idLinea is int ? idLinea : int.tryParse('$idLinea');
+      if (idLineaInt != null) {
+        final paradas = _paradasPorLinea[idLineaInt];
+        if (paradas != null && paradas.isNotEmpty) {
+          _mapController.move(paradas.first.point, 14.0);
         }
       }
-      // Limpiar vehículos que ya no están activos.
-      final activeIds = rows
-          .map((r) {
-            final id = r['id_vehiculo'];
-            return id is int ? id : int.tryParse('$id') ?? -1;
-          })
-          .where((id) => id >= 0)
-          .toSet();
-      _vehicles.removeWhere((id, _) => !activeIds.contains(id));
-    });
+    } else {
+      _mapController.move(
+        MapConstants.initialCenter,
+        MapConstants.initialZoom,
+      );
+    }
+  }
+
+  /// Refresca manualmente los vehículos (botón "Actualizar").
+  Future<void> _refrescarVehiculos() async {
+    try {
+      final vehicles = await _scope.activeVehicles();
+      final vehicleMarkers = <Marker>[];
+      for (final v in vehicles) {
+        final lat = _toDouble(v['latitud']);
+        final lng = _toDouble(v['longitud']);
+        if (lat == null || lng == null) continue;
+        if (!lat.isFinite || !lng.isFinite) continue;
+        final placa = (v['placa'] as String?) ?? '—';
+        final activo = v['activo'] == true;
+        vehicleMarkers.add(Marker(
+          point: LatLng(lat, lng),
+          width: 80,
+          height: 40,
+          child: VehicleMarker(
+            placa: placa,
+            selected: false,
+            online: activo,
+            onTap: () => _showVehicleDetail(v),
+          ),
+        ));
+      }
+      if (!mounted) return;
+      setState(() {
+        _vehicleMarkers
+          ..clear()
+          ..addAll(vehicleMarkers);
+      });
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('${vehicles.length} vehículo(s) actualizado(s).'),
+            duration: const Duration(seconds: 1),
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Error al actualizar: $e')),
+        );
+      }
+    }
+  }
+
+  void _showVehicleDetail(Map<String, dynamic> v) {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (_) => VehicleDetailSheet(vehicle: v),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    if (_loading) {
-      return const LoadingState(label: 'Cargando mapa y vehículos…');
+    if (_cargando) {
+      return const LoadingState(label: 'Cargando mapa…');
     }
     if (_error != null) {
       return ErrorState(
@@ -201,38 +474,23 @@ class _ControlMapTabState extends State<ControlMapTab> {
         onRetry: () {
           setState(() {
             _error = null;
-            _loading = true;
+            _cargando = true;
           });
-          _bootstrap();
+          _cargarTodo();
         },
       );
     }
 
-    final vehicleMarkers = _vehicles.entries.map((entry) {
-      final v = entry.value;
-      final lat = _toDouble(v['latitud']);
-      final lng = _toDouble(v['longitud']);
-      final placa = (v['placa'] as String?) ?? '—';
-      final activo = v['activo'] == true;
-      final selected = _selectedVehicleId == entry.key;
-      return Marker(
-        point: LatLng(
-          lat ?? MapConstants.initialCenter.latitude,
-          lng ?? MapConstants.initialCenter.longitude,
-        ),
-        width: 80,
-        height: 40,
-        child: VehicleMarker(
-          placa: placa,
-          selected: selected,
-          online: activo,
-          onTap: () => _showVehicleDetail(entry.key, v),
-        ),
-      );
-    }).toList();
+    final nombreLinea = _lineaSeleccionada == null
+        ? 'Todas las líneas'
+        : (_lineaSeleccionada!['nombre_linea'] as String?) ??
+            'Línea ${_lineaSeleccionada!['id_linea']}';
 
     return Stack(
       children: [
+        // === FLUTTERMAP ESTÁTICO ===
+        // No hay stream, no hay updates automáticos. Los gestos funcionan
+        // perfectamente porque el widget nunca se reconstruye por si solo.
         FlutterMap(
           mapController: _mapController,
           options: MapOptions(
@@ -247,24 +505,69 @@ class _ControlMapTabState extends State<ControlMapTab> {
               subdomains: MapConstants.osmSubdomains,
               userAgentPackageName: MapConstants.userAgentPackageName,
             ),
-            PolylineLayer(
-              polylines: _routePolylines,
-            ),
-            MarkerLayer(
-              markers: _stopMarkers,
-            ),
-            MarkerLayer(
-              markers: _checkpointMarkers,
-            ),
-            MarkerLayer(
-              markers: vehicleMarkers,
-            ),
+            if (_routePolylines.isNotEmpty)
+              PolylineLayer(polylines: _routePolylines),
+            if (_stopMarkers.isNotEmpty)
+              MarkerLayer(markers: _stopMarkers),
+            if (_checkpointMarkers.isNotEmpty)
+              MarkerLayer(markers: _checkpointMarkers),
+            if (_vehicleMarkers.isNotEmpty)
+              MarkerLayer(markers: _vehicleMarkers),
           ],
         ),
+        // Header con dropdown + botones.
         Positioned(
           top: 12,
           left: 12,
           right: 12,
+          child: _MapHeader(
+            lineas: _lineas,
+            lineaSeleccionada: _lineaSeleccionada,
+            nombreLinea: nombreLinea,
+            onLineaChanged: _onLineaChanged,
+            onRutasAlternas: _abrirRutasAlternas,
+            onRefrescar: _refrescarVehiculos,
+            cargandoRutas: _cargandoRutas,
+            totalParadas: _stopMarkers.length,
+            totalRutas: _routePolylines.length,
+            totalVehiculos: _vehicleMarkers.length,
+          ),
+        ),
+        // Indicador de "sin datos".
+        if (_lineaSeleccionada != null &&
+            _stopMarkers.isEmpty &&
+            _checkpointMarkers.isEmpty)
+          Positioned(
+            bottom: 70,
+            left: 12,
+            right: 12,
+            child: Card(
+              color: Colors.orange.shade50,
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: Row(
+                  children: [
+                    Icon(Icons.warning, color: Colors.orange.shade700),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'Esta línea no tiene paradas ni checkpoints '
+                        'registrados en Supabase. Ejecuta los seeds SQL '
+                        'correspondientes.',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: Colors.orange.shade900,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        Positioned(
+          bottom: 16,
+          left: 12,
           child: _MapLegend(),
         ),
         Positioned(
@@ -281,32 +584,8 @@ class _ControlMapTabState extends State<ControlMapTab> {
             child: const Icon(Icons.my_location),
           ),
         ),
-        if (_vehicles.isEmpty)
-          const Positioned.fill(
-            child: IgnorePointer(
-              child: Center(
-                child: Card(
-                  child: Padding(
-                    padding: EdgeInsets.all(12),
-                    child: Text('No hay vehículos activos ahora mismo'),
-                  ),
-                ),
-              ),
-            ),
-          ),
       ],
     );
-  }
-
-  void _showVehicleDetail(int id, Map<String, dynamic> v) {
-    setState(() => _selectedVehicleId = id);
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      builder: (_) => VehicleDetailSheet(vehicle: v),
-    ).whenComplete(() {
-      if (mounted) setState(() => _selectedVehicleId = null);
-    });
   }
 
   double? _toDouble(dynamic v) {
@@ -316,6 +595,171 @@ class _ControlMapTabState extends State<ControlMapTab> {
     final parsed = double.tryParse(v.toString());
     if (parsed != null && !parsed.isFinite) return null;
     return parsed;
+  }
+}
+
+class _MapHeader extends StatelessWidget {
+  const _MapHeader({
+    required this.lineas,
+    required this.lineaSeleccionada,
+    required this.nombreLinea,
+    required this.onLineaChanged,
+    required this.onRutasAlternas,
+    required this.onRefrescar,
+    required this.cargandoRutas,
+    required this.totalParadas,
+    required this.totalRutas,
+    required this.totalVehiculos,
+  });
+
+  final List<Map<String, dynamic>> lineas;
+  final Map<String, dynamic>? lineaSeleccionada;
+  final String nombreLinea;
+  final ValueChanged<Map<String, dynamic>?> onLineaChanged;
+  final VoidCallback onRutasAlternas;
+  final VoidCallback onRefrescar;
+  final bool cargandoRutas;
+  final int totalParadas;
+  final int totalRutas;
+  final int totalVehiculos;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Card(
+      elevation: 4,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(Icons.filter_alt,
+                    color: theme.colorScheme.primary, size: 20),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        'Filtrar por línea',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: theme.colorScheme.outline,
+                        ),
+                      ),
+                      DropdownButtonHideUnderline(
+                        child: DropdownButton<Map<String, dynamic>?>(
+                          value: lineaSeleccionada,
+                          isExpanded: true,
+                          hint: Text(nombreLinea),
+                          items: [
+                            const DropdownMenuItem<Map<String, dynamic>?>(
+                              value: null,
+                              child: Text('Todas las líneas'),
+                            ),
+                            ...lineas.map((l) {
+                              final nombre =
+                                  (l['nombre_linea'] as String?) ??
+                                  'Línea ${l['id_linea']}';
+                              return DropdownMenuItem<Map<String, dynamic>?>(
+                                value: l,
+                                child: Text(
+                                  nombre,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              );
+                            }),
+                          ],
+                          onChanged: onLineaChanged,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 4),
+                FilledButton.tonalIcon(
+                  onPressed: onRutasAlternas,
+                  icon: const Icon(Icons.alt_route, size: 18),
+                  label: const Text('Rutas'),
+                  style: FilledButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 4,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 4),
+            Row(
+              children: [
+                if (cargandoRutas)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const SizedBox(
+                          width: 10,
+                          height: 10,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        ),
+                        const SizedBox(width: 4),
+                        Text(
+                          'Cargando rutas…',
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            fontSize: 10,
+                            color: theme.colorScheme.outline,
+                          ),
+                        ),
+                      ],
+                    ),
+                  )
+                else
+                  Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.check_circle,
+                            size: 12, color: Colors.green.shade600),
+                        const SizedBox(width: 4),
+                        Text(
+                          'Listo',
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            fontSize: 10,
+                            color: Colors.green.shade600,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                const Spacer(),
+                Text(
+                  '$totalRutas rutas · $totalParadas paradas · $totalVehiculos veh.',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    fontSize: 10,
+                  ),
+                ),
+                const SizedBox(width: 4),
+                IconButton(
+                  tooltip: 'Actualizar vehículos',
+                  icon: const Icon(Icons.refresh, size: 18),
+                  onPressed: onRefrescar,
+                  visualDensity: VisualDensity.compact,
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
   }
 }
 
@@ -333,7 +777,7 @@ class _MapLegend extends StatelessWidget {
             _LegendItem(
               icon: Icons.directions_bus,
               color: Color(0xFF1976D2),
-              label: 'Vehículo activo',
+              label: 'Vehículo',
             ),
             _LegendItem(
               icon: Icons.place,
@@ -343,17 +787,17 @@ class _MapLegend extends StatelessWidget {
             _LegendItem(
               icon: Icons.flag,
               color: Color(0xFFD32F2F),
-              label: 'Punto de control',
+              label: 'Control',
             ),
             _LegendItem(
               icon: Icons.linear_scale,
               color: Color(0xFF1565C0),
-              label: 'Ruta ida',
+              label: 'Ida (blanco)',
             ),
             _LegendItem(
               icon: Icons.linear_scale,
               color: Color(0xFFEF6C00),
-              label: 'Ruta vuelta',
+              label: 'Vuelta (rojo)',
             ),
           ],
         ),

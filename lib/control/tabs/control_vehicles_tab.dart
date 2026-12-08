@@ -5,7 +5,7 @@
 
 import 'package:flutter/material.dart';
 
-import '../../services/transit_service.dart';
+import '../services/control_scope_service.dart';
 import '../utils/formatters.dart';
 import '../widgets/empty_state.dart';
 import '../widgets/vehicle_detail_sheet.dart';
@@ -18,12 +18,11 @@ class ControlVehiclesTab extends StatefulWidget {
 }
 
 class _ControlVehiclesTabState extends State<ControlVehiclesTab> {
-  final TransitService _transit = TransitService();
-  late Future<List<Map<String, dynamic>>> _vehicles =
-      _transit.activeVehicles();
+  final ControlScopeService _scope = ControlScopeService();
+  late Future<List<Map<String, dynamic>>> _vehicles = _scope.activeVehicles();
 
   void _reload() => setState(() {
-        _vehicles = _transit.activeVehicles();
+        _vehicles = _scope.activeVehicles();
       });
 
   @override

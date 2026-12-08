@@ -12,6 +12,7 @@
 import 'package:flutter/material.dart';
 
 import '../../services/transit_service.dart';
+import '../services/control_scope_service.dart';
 import '../utils/formatters.dart';
 import '../widgets/empty_state.dart';
 
@@ -27,6 +28,7 @@ class ControlFinesTab extends StatefulWidget {
 
 class _ControlFinesTabState extends State<ControlFinesTab> {
   final TransitService _transit = TransitService();
+  final ControlScopeService _scope = ControlScopeService();
   late Future<List<Map<String, dynamic>>> _fines =
       _transit.finesIssuedByMe();
 
@@ -42,7 +44,7 @@ class _ControlFinesTabState extends State<ControlFinesTab> {
 
   Future<void> _cargarChoferes() async {
     try {
-      final choferes = await _transit.allChoferes();
+      final choferes = await _scope.choferes();
       if (!mounted) return;
       setState(() {
         _choferes = choferes;

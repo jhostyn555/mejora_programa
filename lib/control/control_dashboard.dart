@@ -23,6 +23,10 @@ import 'tabs/control_choferes_tab.dart';
 import 'tabs/control_fines_tab.dart';
 import 'tabs/control_avisos_tab.dart';
 import 'tabs/control_history_tab.dart';
+import 'tabs/control_calificaciones_tab.dart';
+import 'tabs/control_diagnostico_tab.dart';
+import 'widgets/offline_banner.dart';
+import 'utils/connectivity_controller.dart';
 
 /// Dashboard principal del rol Control.
 ///
@@ -36,15 +40,34 @@ import 'tabs/control_history_tab.dart';
 ///   import 'views.dart';
 /// ->
 ///   import '../control/control_dashboard.dart';
-class ControlDashboard extends StatelessWidget {
+class ControlDashboard extends StatefulWidget {
   const ControlDashboard({super.key});
+
+  @override
+  State<ControlDashboard> createState() => _ControlDashboardState();
+}
+
+class _ControlDashboardState extends State<ControlDashboard> {
+  @override
+  void initState() {
+    super.initState();
+    // Inicia el monitoreo de conexion a internet.
+    ConnectivityController.instance.start();
+  }
+
+  @override
+  void dispose() {
+    ConnectivityController.instance.stop();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
     return DefaultTabController(
-      length: 8,
+      length: 10,
       child: Column(
         children: [
+          const OfflineBanner(),
           const Padding(
             padding: EdgeInsets.fromLTRB(24, 16, 24, 0),
             child: Align(
@@ -66,6 +89,8 @@ class ControlDashboard extends StatelessWidget {
               Tab(icon: Icon(Icons.gavel), text: 'Multas'),
               Tab(icon: Icon(Icons.campaign), text: 'Avisos'),
               Tab(icon: Icon(Icons.history), text: 'Historial'),
+              Tab(icon: Icon(Icons.star), text: 'Calificaciones'),
+              Tab(icon: Icon(Icons.network_check), text: 'Diagnóstico'),
             ],
           ),
           const Expanded(
@@ -79,6 +104,8 @@ class ControlDashboard extends StatelessWidget {
                 ControlFinesTab(),
                 ControlAvisosTab(),
                 ControlHistoryTab(),
+                ControlCalificacionesTab(),
+                ControlDiagnosticoTab(),
               ],
             ),
           ),
