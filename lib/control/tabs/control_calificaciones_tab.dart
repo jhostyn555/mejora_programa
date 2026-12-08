@@ -8,8 +8,8 @@
 
 import 'package:flutter/material.dart';
 
-import '../../services/transit_service.dart';
 import '../services/calificacion_service.dart';
+import '../services/control_scope_service.dart';
 import '../utils/formatters.dart';
 import '../widgets/empty_state.dart';
 import '../widgets/star_rating_widget.dart';
@@ -23,7 +23,7 @@ class ControlCalificacionesTab extends StatefulWidget {
 }
 
 class _ControlCalificacionesTabState extends State<ControlCalificacionesTab> {
-  final TransitService _transit = TransitService();
+  final ControlScopeService _scope = ControlScopeService();
   final CalificacionService _calificacion = CalificacionService();
   bool _loading = true;
   String? _error;
@@ -44,7 +44,7 @@ class _ControlCalificacionesTabState extends State<ControlCalificacionesTab> {
       _error = null;
     });
     try {
-      final choferes = await _transit.allChoferes();
+      final choferes = await _scope.choferes();
       final ids = choferes
           .map((c) => c['id_chofer'])
           .whereType<int>()

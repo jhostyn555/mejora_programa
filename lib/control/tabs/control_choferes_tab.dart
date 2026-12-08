@@ -4,8 +4,8 @@
 
 import 'package:flutter/material.dart';
 
-import '../../services/transit_service.dart';
 import '../services/calificacion_service.dart';
+import '../services/control_scope_service.dart';
 import '../widgets/empty_state.dart';
 import '../widgets/star_rating_widget.dart';
 
@@ -17,16 +17,16 @@ class ControlChoferesTab extends StatefulWidget {
 }
 
 class _ControlChoferesTabState extends State<ControlChoferesTab> {
-  final TransitService _transit = TransitService();
+  final ControlScopeService _scope = ControlScopeService();
   final CalificacionService _calificacion = CalificacionService();
-  late Future<List<Map<String, dynamic>>> _choferes = _transit.allChoferes();
+  late Future<List<Map<String, dynamic>>> _choferes = _scope.choferes();
   String _query = '';
   // Cache de promedios: id_chofer -> promedio.
   final Map<int, double> _promedios = {};
   bool _promediosCargados = false;
 
   void _reload() => setState(() {
-        _choferes = _transit.allChoferes();
+        _choferes = _scope.choferes();
         _promediosCargados = false;
       });
 
