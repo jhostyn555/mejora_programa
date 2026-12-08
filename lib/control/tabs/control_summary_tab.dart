@@ -18,6 +18,8 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../services/transit_service.dart';
+import '../services/control_scope_service.dart';
+import '../services/tarifa_service.dart';
 import '../utils/formatters.dart';
 import '../widgets/empty_state.dart';
 
@@ -33,6 +35,8 @@ class ControlSummaryTab extends StatefulWidget {
 
 class _ControlSummaryTabState extends State<ControlSummaryTab> {
   final TransitService _transit = TransitService();
+  final ControlScopeService _scope = ControlScopeService();
+  final TarifaService _tarifa = TarifaService();
   Timer? _timer;
   DateTime? _lastUpdate;
   bool _loading = true;
@@ -47,6 +51,7 @@ class _ControlSummaryTabState extends State<ControlSummaryTab> {
   int _multasAnuladas = 0;
   double _totalPorCobrar = 0;
   int _avisosPublicados = 0;
+  List<Map<String, dynamic>> _tarifas = [];
 
   @override
   void initState() {
@@ -64,13 +69,14 @@ class _ControlSummaryTabState extends State<ControlSummaryTab> {
 
   Future<void> _load() async {
     try {
-      // Carga paralela de todas las metricas.
+      // Carga paralela de todas las metricas + tarifas.
       final results = await Future.wait<List<Map<String, dynamic>>>([
-        _transit.activeVehicles(),
-        _transit.allChoferes(),
+        _scope.activeVehicles(),
+        _scope.choferes(),
         _transit.myManagedLines(),
         _transit.finesIssuedByMe(),
         _transit.myAvisos(),
+        _tarifa.tarifasActivas(),
       ]);
 
       final vehiculos = results[0];
@@ -78,6 +84,7 @@ class _ControlSummaryTabState extends State<ControlSummaryTab> {
       final lineas = results[2];
       final multas = results[3];
       final avisos = results[4];
+      final tarifas = results[5];
 
       // Calcular contadores de multas.
       int pendientes = 0, pagadas = 0, anuladas = 0;
@@ -109,6 +116,7 @@ class _ControlSummaryTabState extends State<ControlSummaryTab> {
         _multasAnuladas = anuladas;
         _totalPorCobrar = porCobrar;
         _avisosPublicados = avisos.length;
+        _tarifas = tarifas;
         _lastUpdate = DateTime.now();
         _loading = false;
         _error = null;
@@ -131,6 +139,22 @@ class _ControlSummaryTabState extends State<ControlSummaryTab> {
     return parsed;
   }
 
+  /// Icono sugerido para cada tipo de tarifa.
+  IconData _iconoTipoTarifa(String tipo) {
+    switch (tipo) {
+      case 'normal':
+        return Icons.person;
+      case 'estudiante':
+        return Icons.school;
+      case 'tercera_edad':
+        return Icons.elderly;
+      case 'discapacidad':
+        return Icons.accessible;
+      default:
+        return Icons.price_change;
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     if (_loading && _lastUpdate == null) {
@@ -149,6 +173,14 @@ class _ControlSummaryTabState extends State<ControlSummaryTab> {
             lastUpdate: _lastUpdate,
             loading: _loading,
             onRefresh: _load,
+          ),
+          const SizedBox(height: 16),
+          // Banner principal con gradiente mostrando metricas clave.
+          _HeroBanner(
+            vehiculos: _vehiculosActivos,
+            choferes: _choferesTotal,
+            lineas: _lineasGestionadas,
+            porCobrar: _totalPorCobrar,
           ),
           const SizedBox(height: 16),
           // Fila 1: Vehiculos y Choferes.
@@ -200,6 +232,30 @@ class _ControlSummaryTabState extends State<ControlSummaryTab> {
           // Seccion de multas.
           const _SectionTitle(title: 'Multas emitidas'),
           const SizedBox(height: 12),
+          // === PIE CHART de multas por estado ===
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                flex: 2,
+                child: _MultasBarChart(
+                  pendientes: _multasPendientes,
+                  pagadas: _multasPagadas,
+                  anuladas: _multasAnuladas,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                flex: 3,
+                child: _MultasPieChart(
+                  pendientes: _multasPendientes,
+                  pagadas: _multasPagadas,
+                  anuladas: _multasAnuladas,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
           Row(
             children: [
               Expanded(
@@ -238,6 +294,48 @@ class _ControlSummaryTabState extends State<ControlSummaryTab> {
             value: Formatters.bs(_totalPorCobrar),
             color: const Color(0xFFC62828),
           ),
+          const SizedBox(height: 24),
+          // Seccion de tarifas.
+          const _SectionTitle(title: 'Tarifas vigentes'),
+          const SizedBox(height: 12),
+          if (_tarifas.isEmpty)
+            const Card(
+              child: ListTile(
+                leading: Icon(Icons.price_change, color: Colors.grey),
+                title: Text('Sin tarifas configuradas'),
+                subtitle: Text(
+                  'El administrador debe crear tarifas en el panel de admin.',
+                ),
+              ),
+            )
+          else
+            ..._tarifas.map((t) {
+              final tipo = (t['tipo'] as String?) ?? 'normal';
+              final monto = _toDouble(t['monto']) ?? 0;
+              final descripcion =
+                  (t['descripcion'] as String?) ?? '';
+              return Card(
+                child: ListTile(
+                  leading: Icon(
+                    _iconoTipoTarifa(tipo),
+                    color: const Color(0xFF00838F),
+                  ),
+                  title: Text(
+                    '${tipo[0].toUpperCase()}${tipo.substring(1)}',
+                    style: const TextStyle(fontWeight: FontWeight.w600),
+                  ),
+                  subtitle: descripcion.isEmpty ? null : Text(descripcion),
+                  trailing: Text(
+                    Formatters.bs(monto),
+                    style: const TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.bold,
+                      color: Color(0xFF00838F),
+                    ),
+                  ),
+                ),
+              );
+            }),
           const SizedBox(height: 16),
           if (_error != null)
             Card(
@@ -267,6 +365,152 @@ class _ControlSummaryTabState extends State<ControlSummaryTab> {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// Banner principal con gradiente azul mostrando las 4 metricas mas
+/// importantes en grande. Es lo primero que ve el usuario al abrir el
+/// resumen, da un impacto visual fuerte.
+class _HeroBanner extends StatelessWidget {
+  const _HeroBanner({
+    required this.vehiculos,
+    required this.choferes,
+    required this.lineas,
+    required this.porCobrar,
+  });
+
+  final int vehiculos;
+  final int choferes;
+  final int lineas;
+  final double porCobrar;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(16),
+        gradient: const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            Color(0xFF1565C0),
+            Color(0xFF0D47A1),
+            Color(0xFF1A237E),
+          ],
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.blue.shade900.withValues(alpha: 0.3),
+            blurRadius: 12,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.dashboard, color: Colors.white70, size: 18),
+              const SizedBox(width: 8),
+              Text(
+                'Resumen general',
+                style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                      color: Colors.white70,
+                      fontWeight: FontWeight.w600,
+                    ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          // Grid 2x2 de metricas grandes.
+          Row(
+            children: [
+              Expanded(
+                child: _HeroMetric(
+                  label: 'Vehículos',
+                  value: '$vehiculos',
+                  icon: Icons.directions_bus,
+                ),
+              ),
+              Expanded(
+                child: _HeroMetric(
+                  label: 'Choferes',
+                  value: '$choferes',
+                  icon: Icons.people_alt,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: _HeroMetric(
+                  label: 'Líneas',
+                  value: '$lineas',
+                  icon: Icons.alt_route,
+                ),
+              ),
+              Expanded(
+                child: _HeroMetric(
+                  label: 'Por cobrar',
+                  value: 'Bs. ${porCobrar.toStringAsFixed(0)}',
+                  icon: Icons.account_balance_wallet,
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _HeroMetric extends StatelessWidget {
+  const _HeroMetric({
+    required this.label,
+    required this.value,
+    required this.icon,
+  });
+
+  final String label;
+  final String value;
+  final IconData icon;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        Icon(icon, color: Colors.white70, size: 22),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                value,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 22,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+              Text(
+                label,
+                style: const TextStyle(
+                  color: Colors.white60,
+                  fontSize: 11,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
     );
   }
 }
@@ -453,5 +697,367 @@ class _SectionTitle extends StatelessWidget {
         const Expanded(child: Divider()),
       ],
     );
+  }
+}
+
+/// Grafico de barras horizontal que muestra la distribucion de multas
+/// por estado (pendientes, pagadas, anuladas). Sin librerias externas,
+/// usa Container con altura proporcional.
+class _MultasBarChart extends StatelessWidget {
+  const _MultasBarChart({
+    required this.pendientes,
+    required this.pagadas,
+    required this.anuladas,
+  });
+
+  final int pendientes;
+  final int pagadas;
+  final int anuladas;
+
+  @override
+  Widget build(BuildContext context) {
+    final total = pendientes + pagadas + anuladas;
+    if (total == 0) {
+      return Card(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            children: [
+              Icon(Icons.bar_chart, size: 32, color: Colors.grey.shade400),
+              const SizedBox(height: 8),
+              Text(
+                'Sin multas para graficar',
+                style: TextStyle(color: Colors.grey.shade600),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    // Porcentajes.
+    final pPend = pendientes / total;
+    final pPag = pagadas / total;
+    final pAnu = anuladas / total;
+
+    return Card(
+      elevation: 2,
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(Icons.bar_chart,
+                    size: 18, color: Theme.of(context).colorScheme.primary),
+                const SizedBox(width: 8),
+                Text(
+                  'Distribución por estado',
+                  style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.w600,
+                      ),
+                ),
+                const Spacer(),
+                Text(
+                  'Total: $total',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ],
+            ),
+            const SizedBox(height: 16),
+            // Barra horizontal apilada.
+            ClipRRect(
+              borderRadius: BorderRadius.circular(6),
+              child: SizedBox(
+                height: 32,
+                child: Row(
+                  children: [
+                    if (pendientes > 0)
+                      Expanded(
+                        flex: (pPend * 100).round().clamp(1, 100),
+                        child: Container(
+                          color: const Color(0xFFEF6C00),
+                          child: Center(
+                            child: Text(
+                              '$pendientes',
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontWeight: FontWeight.bold,
+                                fontSize: 12,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    if (pagadas > 0)
+                      Expanded(
+                        flex: (pPag * 100).round().clamp(1, 100),
+                        child: Container(
+                          color: const Color(0xFF388E3C),
+                          child: Center(
+                            child: Text(
+                              '$pagadas',
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontWeight: FontWeight.bold,
+                                fontSize: 12,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    if (anuladas > 0)
+                      Expanded(
+                        flex: (pAnu * 100).round().clamp(1, 100),
+                        child: Container(
+                          color: Colors.grey,
+                          child: Center(
+                            child: Text(
+                              '$anuladas',
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontWeight: FontWeight.bold,
+                                fontSize: 12,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+            // Leyenda con porcentajes.
+            Row(
+              children: [
+                _ChartLegend(
+                  color: const Color(0xFFEF6C00),
+                  label: 'Pendientes',
+                  count: pendientes,
+                  percent: pPend,
+                ),
+                const SizedBox(width: 12),
+                _ChartLegend(
+                  color: const Color(0xFF388E3C),
+                  label: 'Pagadas',
+                  count: pagadas,
+                  percent: pPag,
+                ),
+                const SizedBox(width: 12),
+                _ChartLegend(
+                  color: Colors.grey,
+                  label: 'Anuladas',
+                  count: anuladas,
+                  percent: pAnu,
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ChartLegend extends StatelessWidget {
+  const _ChartLegend({
+    required this.color,
+    required this.label,
+    required this.count,
+    required this.percent,
+  });
+
+  final Color color;
+  final String label;
+  final int count;
+  final double percent;
+
+  @override
+  Widget build(BuildContext context) {
+    return Expanded(
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 12,
+            height: 12,
+            decoration: BoxDecoration(
+              color: color,
+              shape: BoxShape.circle,
+            ),
+          ),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  label,
+                  style: const TextStyle(fontSize: 11),
+                ),
+                Text(
+                  '${(percent * 100).toStringAsFixed(0)}%',
+                  style: TextStyle(
+                    fontSize: 10,
+                    color: Colors.grey.shade600,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Pie chart circular para mostrar distribucion de multas por estado.
+/// Usa CustomPaint para dibujar los arcos sin librerias externas.
+class _MultasPieChart extends StatelessWidget {
+  const _MultasPieChart({
+    required this.pendientes,
+    required this.pagadas,
+    required this.anuladas,
+  });
+
+  final int pendientes;
+  final int pagadas;
+  final int anuladas;
+
+  @override
+  Widget build(BuildContext context) {
+    final total = pendientes + pagadas + anuladas;
+    if (total == 0) {
+      return Card(
+        elevation: 2,
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            children: [
+              Icon(Icons.pie_chart_outline,
+                  size: 48, color: Colors.grey.shade400),
+              const SizedBox(height: 8),
+              Text(
+                'Sin datos',
+                style: TextStyle(color: Colors.grey.shade600),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return Card(
+      elevation: 2,
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(Icons.pie_chart,
+                    size: 16, color: Theme.of(context).colorScheme.primary),
+                const SizedBox(width: 6),
+                Text(
+                  'Proporción',
+                  style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.w600,
+                      ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Center(
+              child: SizedBox(
+                width: 100,
+                height: 100,
+                child: CustomPaint(
+                  painter: _PiePainter(
+                    pendientes: pendientes,
+                    pagadas: pagadas,
+                    anuladas: anuladas,
+                  ),
+                  child: Center(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          '$total',
+                          style: const TextStyle(
+                            fontSize: 22,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                        const Text(
+                          'total',
+                          style: TextStyle(fontSize: 10),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _PiePainter extends CustomPainter {
+  _PiePainter({
+    required this.pendientes,
+    required this.pagadas,
+    required this.anuladas,
+  });
+
+  final int pendientes;
+  final int pagadas;
+  final int anuladas;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final total = pendientes + pagadas + anuladas;
+    if (total == 0) return;
+
+    final center = Offset(size.width / 2, size.height / 2);
+    final radius = size.width / 2;
+    final rect = Rect.fromCircle(center: center, radius: radius);
+
+    double startAngle = -90.0 * 3.14159 / 180; // empezar arriba
+
+    final segments = [
+      (count: pendientes, color: const Color(0xFFEF6C00)),
+      (count: pagadas, color: const Color(0xFF388E3C)),
+      (count: anuladas, color: Colors.grey),
+    ];
+
+    for (final seg in segments) {
+      if (seg.count == 0) continue;
+      final sweepAngle = (seg.count / total) * 2 * 3.14159;
+      final paint = Paint()
+        ..color = seg.color
+        ..style = PaintingStyle.fill;
+      canvas.drawArc(rect, startAngle, sweepAngle, true, paint);
+      startAngle += sweepAngle;
+    }
+
+    // Circulo blanco central para efecto dona.
+    final innerPaint = Paint()
+      ..color = Colors.white
+      ..style = PaintingStyle.fill;
+    canvas.drawCircle(center, radius * 0.55, innerPaint);
+  }
+
+  @override
+  bool shouldRepaint(covariant _PiePainter oldDelegate) {
+    return oldDelegate.pendientes != pendientes ||
+        oldDelegate.pagadas != pagadas ||
+        oldDelegate.anuladas != anuladas;
   }
 }
